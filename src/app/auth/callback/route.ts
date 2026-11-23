@@ -3,8 +3,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isAllowedGoogleUser } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = process.env.NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_PUBLISHABLE_KEY;
   const code = request.nextUrl.searchParams.get('code');
 
   if (!url || !key) {

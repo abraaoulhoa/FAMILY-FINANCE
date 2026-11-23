@@ -19,7 +19,7 @@ O app exige as credenciais do Supabase também no desenvolvimento local. Com ela
 
 ## Configurar nuvem
 1. Crie um projeto em https://supabase.com.
-2. Copie Project URL e anon/public key para `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` no `.env.local`. Nunca use a service-role key no navegador.
+2. Copie Project URL e publishable key para `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_URL` e `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_PUBLISHABLE_KEY` no `.env.local`. Nunca use a secret/service-role key no navegador.
 3. Em Authentication > Providers, habilite Google e configure o Client ID e o Client Secret de um cliente OAuth criado no Google Cloud. Desabilite os outros provedores de login, incluindo Email/senha. No Google Cloud, cadastre como URI de redirecionamento autorizado `https://cwtlgcnehnngbcvwzfzc.supabase.co/auth/v1/callback`.
 4. Em Authentication > URL Configuration, configure a Site URL de produção como `https://famillyfinance-jade.vercel.app` e permita os redirecionamentos `https://famillyfinance-jade.vercel.app/auth/callback` e `http://localhost:3000/auth/callback`.
 5. No SQL Editor do Supabase, execute `supabase-schema.sql`. O trigger no banco permite autenticação apenas para `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`.
@@ -32,7 +32,7 @@ O login usa somente Google OAuth e aceita apenas as contas `abraaoulhoa@gmail.co
 ## Publicar
 1. Suba o projeto para um repositório GitHub.
 2. Importe o repositório em https://vercel.com.
-3. Configure `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY` nas Environment Variables.
+3. Configure `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_URL` e `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_PUBLISHABLE_KEY` nas Environment Variables.
 4. Faça o deploy.
 
 ## Próximas etapas
