@@ -63,11 +63,13 @@ type PageName =
   | 'Relatórios'
   | 'Configurações';
 
-const categories = [
-  'Moradia', 'Alimentação', 'Contas da casa', 'Transporte', 'Saúde',
-  'Educação', 'Lazer', 'Compras', 'Salário', 'Renda extra', 'Outros'
+const defaultCategories = [
+  'Moradia', 'Alimentação', 'Contas da casa', 'Transporte', 'Combustível', 'Saúde',
+  'Educação', 'Lazer', 'Compras', 'Vestuário', 'Assinaturas', 'Pets', 'Impostos',
+  'Viagem', 'Cuidados pessoais', 'Investimentos', 'Salário', 'Renda extra',
+  'Benefícios', 'Reembolso', 'Vendas', 'Outros'
 ];
-const paymentMethods = ['Pix', 'Dinheiro', 'Débito', 'Cartão', 'Transferência', 'Boleto'];
+const defaultPaymentMethods = ['Pix', 'Dinheiro', 'Débito', 'Cartão', 'Cartão de débito', 'Cartão de crédito', 'Transferência', 'TED/DOC', 'Boleto', 'Débito automático', 'Cheque', 'Carteira digital', 'Outro'];
 const chartColors = ['#2878D0', '#55A6E8', '#80C5F2', '#163F70', '#9BBFE5', '#B9D7F3'];
 const money = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const today = () => {
@@ -119,6 +121,41 @@ export default function HomePage() {
   const [showModal, setShowModal] = useState<ModalType>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const [customMethods, setCustomMethods] = useState<string[]>([]);
+  const [newOption, setNewOption] = useState('');
+  const [newOptionType, setNewOptionType] = useState<'category' | 'method'>('category');
+  const categories = useMemo(() => [...defaultCategories, ...customCategories], [customCategories]);
+  const paymentMethods = useMemo(() => [...defaultPaymentMethods, ...customMethods], [customMethods]);
+
+  useEffect(() => {
+    try {
+      setCustomCategories(JSON.parse(localStorage.getItem('family-finance:categories') || '[]'));
+      setCustomMethods(JSON.parse(localStorage.getItem('family-finance:payment-methods') || '[]'));
+    } catch { /* Ignore invalid local preferences. */ }
+  }, []);
+
+  function addCustomOption(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = newOption.trim();
+    if (!value) return;
+    const defaults = newOptionType === 'category' ? defaultCategories : defaultPaymentMethods;
+    const custom = newOptionType === 'category' ? customCategories : customMethods;
+    if ([...defaults, ...custom].some(item => item.toLocaleLowerCase('pt-BR') === value.toLocaleLowerCase('pt-BR'))) {
+      setDashboardError('Essa opção já existe.');
+      return;
+    }
+    const updated = [...custom, value];
+    if (newOptionType === 'category') {
+      setCustomCategories(updated);
+      localStorage.setItem('family-finance:categories', JSON.stringify(updated));
+    } else {
+      setCustomMethods(updated);
+      localStorage.setItem('family-finance:payment-methods', JSON.stringify(updated));
+    }
+    setNewOption('');
+    setDashboardError('');
+  }
 
   const [transactionForm, setTransactionForm] = useState({
     description: '',
@@ -257,6 +294,18 @@ export default function HomePage() {
   const income = visible.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
   const expenses = visible.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const balance = income - expenses;
+  const selectedYear = Number(month.slice(0, 4));
+  const yearlyTransactions = transactions.filter(transaction => transaction.date.startsWith(String(selectedYear)));
+  const yearlyIncome = yearlyTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
+  const yearlyExpenses = yearlyTransactions.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
+  const yearlySavings = yearlyIncome - yearlyExpenses;
+  const monthlySavings = Array.from({ length: 12 }, (_, index) => {
+    const key = `${selectedYear}-${String(index + 1).padStart(2, '0')}`;
+    const items = transactions.filter(transaction => transaction.date.startsWith(key));
+    const received = items.filter(item => item.type === 'income').reduce((sum, item) => sum + item.amount, 0);
+    const spent = items.filter(item => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
+    return { name: new Date(selectedYear, index, 1).toLocaleDateString('pt-BR', { month: 'short' }), value: received - spent };
+  });
   const filtered = visible.filter(transaction => {
     const matchesText = `${transaction.description} ${transaction.category} ${transaction.method}`
       .toLowerCase().includes(query.toLowerCase());
@@ -712,6 +761,7 @@ export default function HomePage() {
           {active === 'Visão geral' && (
             <>
               <SummaryCards income={income} expenses={expenses} balance={balance} />
+              <SavingsSection year={selectedYear} month={Number(month.slice(5, 7)) - 1} monthly={monthlySavings} yearly={yearlySavings} monthlyTotal={balance} />
               <section className="dashboard-grid">
                 <div className="panel chart-panel">
                   <div className="panel-heading"><div><h2>Fluxo financeiro</h2><p>Receitas e despesas nos últimos 6 meses</p></div>
@@ -894,6 +944,18 @@ export default function HomePage() {
                   {saving ? 'Salvando...' : 'Salvar configurações'}
                 </button>
               </form>
+              <div className="settings-options">
+                <div><h3>Categorias e formas de pagamento</h3><p>Adicione opções para usar nos lançamentos e contas recorrentes.</p></div>
+                <form className="option-form" onSubmit={addCustomOption}>
+                  <select aria-label="Tipo de opção" value={newOptionType} onChange={event => setNewOptionType(event.target.value as 'category' | 'method')}>
+                    <option value="category">Categoria</option><option value="method">Forma de pagamento</option>
+                  </select>
+                  <input aria-label="Nome da opção" value={newOption} maxLength={40} placeholder="Nome da nova opção" onChange={event => setNewOption(event.target.value)} required />
+                  <button type="submit" className="primary-button"><Plus size={16} />Adicionar</button>
+                </form>
+                <div className="option-chips"><b>Categorias</b>{categories.map(item => <span key={item}>{item}</span>)}</div>
+                <div className="option-chips"><b>Formas de pagamento</b>{paymentMethods.map(item => <span key={item}>{item}</span>)}</div>
+              </div>
               <div className="settings-invite">
                 <div><h3>Convidar alguém</h3><p>Gere um código para outra pessoa entrar nesta família.</p></div>
                 <button type="button" className="secondary-button" onClick={() => void createInvite()} disabled={saving || loadingData || !familyId}>
@@ -1022,6 +1084,21 @@ function SummaryCards({ income, expenses, balance }: { income: number; expenses:
       <div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">Total gasto no período</div></div>
     <div className="summary-card"><div className="card-top"><span>Taxa de economia</span><div className="metric-icon purple"><PiggyBank size={19} /></div></div>
       <div className="metric-value">{savingsRate}%</div><div className="metric-foot muted">Percentual da renda preservado</div></div>
+  </section>;
+}
+
+function SavingsSection({ year, month, monthly, yearly, monthlyTotal }: {
+  year: number; month: number; monthly: { name: string; value: number }[]; yearly: number; monthlyTotal: number
+}) {
+  return <section className="panel savings-panel">
+    <div className="panel-heading"><div><h2>Economia</h2><p>Receitas menos despesas em {year}, mês a mês</p></div>
+      <div className="savings-totals"><span className={monthlyTotal < 0 ? 'negative' : ''}>{money(monthlyTotal)} no mês</span><span className={yearly < 0 ? 'negative' : ''}>{money(yearly)} no ano</span></div>
+    </div>
+    <div className="savings-month-grid">{monthly.map((item, index) => <div className="savings-month" key={item.name}>
+      <div><span>{item.name}</span><b className={item.value < 0 ? 'negative' : ''}>{money(item.value)}</b></div>
+      <div className="savings-track"><i className={item.value < 0 ? 'negative' : ''} style={{ height: `${Math.max(4, Math.min(100, Math.abs(item.value) / Math.max(1, ...monthly.map(monthItem => Math.abs(monthItem.value))) * 100))}%` }} /></div>
+      {index === month && <small>Mês selecionado</small>}
+    </div>)}</div>
   </section>;
 }
 
