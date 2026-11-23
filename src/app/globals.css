@@ -32,6 +32,8 @@
 .avatar.account-purple,.user-avatar.account-purple{background:#F1EAFE;color:#7746C7}
 .dashboard-notice{margin:-10px 0 20px;padding:12px 14px;border:1px solid #DCE8F4;border-radius:8px;background:#F7FAFD;color:#52647A;font-size:11px}
 .dashboard-notice.error{border-color:#F0D4D5;background:#FFF7F7;color:#A34E52}
+.dashboard-notice.error:has(button){display:flex;align-items:center;justify-content:space-between;gap:14px}.dashboard-notice.error .primary-button{flex-shrink:0}
+@media(max-width:620px){.dashboard-notice.error:has(button){align-items:flex-start;flex-direction:column}.dashboard-notice.error .primary-button{width:100%}}
 .family-setup-page{min-height:100vh;display:grid;place-items:center;padding:32px 18px;background:radial-gradient(ellipse at top,#EAF3FC 0,transparent 58%),var(--bg)}
 .family-setup-shell{width:min(100%,800px);background:#fff;border:1px solid var(--line);border-radius:18px;padding:32px;box-shadow:0 18px 55px #102B5010}
 .family-setup-brand{display:flex;align-items:center;gap:11px;padding-bottom:26px;border-bottom:1px solid var(--line)}

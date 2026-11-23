@@ -181,7 +181,9 @@ export default function HomePage() {
         return;
       }
       if (!membership) {
-        router.replace('/familia');
+        setDashboardError('Esta conta ainda não foi associada a uma família. Conclua a configuração no Supabase.');
+        setCloudStatus('Família não configurada');
+        setLoadingData(false);
         return;
       }
 
@@ -698,7 +700,14 @@ export default function HomePage() {
           </div>
 
           {loadingData && <div className="dashboard-notice" role="status">Carregando os dados da família...</div>}
-          {dashboardError && <div className="dashboard-notice error" role="alert">{dashboardError}</div>}
+          {dashboardError && <div className="dashboard-notice error" role="alert">
+            <span>{dashboardError}</span>
+            {dashboardError.startsWith('Esta conta ainda não foi associada a uma família') && (
+              <button type="button" className="primary-button" onClick={() => router.push('/familia')}>
+                Criar ou entrar em uma família
+              </button>
+            )}
+          </div>}
 
           {active === 'Visão geral' && (
             <>
