@@ -23,9 +23,13 @@
 .logout-button:hover{border-color:#C9D8E8;color:#2369B2}
 .profile small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:760px){.login-card{padding:26px}.top-actions{gap:7px}.logout-button{font-size:9px;padding:0 7px}}
+.google-button{background:#fff;border:1px solid #DCE3EA;color:#344861;box-shadow:0 2px 6px #102B500A}
+.google-button:hover{background:#F8FAFC;color:#263D5B}
+.google-mark{font:700 16px Arial,sans-serif;color:#4285F4}
+.login-accounts{margin:18px 0 0;text-align:center;color:#8491A2;font-size:10px;line-height:1.8}
+.login-accounts strong{color:#596B80;font-weight:600}
 .avatar.account-green,.user-avatar.account-green{background:#E6F7EE;color:#16865A}
 .avatar.account-purple,.user-avatar.account-purple{background:#F1EAFE;color:#7746C7}
 .dashboard-notice{margin:-10px 0 20px;padding:12px 14px;border:1px solid #DCE8F4;border-radius:8px;background:#F7FAFD;color:#52647A;font-size:11px}
-.dashboard-notice.demo,.login-demo-notice{border:1px solid #F3E2B8;border-radius:8px;background:#FFFBF1;color:#83672A;font-size:11px;line-height:1.55;padding:12px 14px}
 .dashboard-notice.error{border-color:#F0D4D5;background:#FFF7F7;color:#A34E52}
 .primary-button:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}

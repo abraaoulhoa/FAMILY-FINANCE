@@ -1,14 +1,14 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-import { isAllowedEmail } from './src/lib/auth';
+import { isAllowedGoogleUser } from './src/lib/auth';
 
 export async function middleware(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const isLoginPage = request.nextUrl.pathname === '/login';
+  const isPublicAuthRoute = request.nextUrl.pathname === '/login' || request.nextUrl.pathname === '/auth/callback';
 
   if (!url || !key) {
-    if (isLoginPage || process.env.NODE_ENV === 'development') return NextResponse.next();
+    if (isPublicAuthRoute) return NextResponse.next();
     return NextResponse.redirect(new URL('/login?error=setup', request.url));
   }
 
@@ -26,10 +26,11 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (isLoginPage) return response;
+  if (isPublicAuthRoute) return response;
 
-  if (error || !isAllowedEmail(user?.email)) {
+  const { data: { user }, error } = await supabase.auth.getUser();
+
+  if (error || !isAllowedGoogleUser(user?.email, user?.app_metadata.provider)) {
     const loginUrl = new URL('/login', request.url);
     if (error && error.name !== 'AuthSessionMissingError') loginUrl.searchParams.set('error', 'session');
     else if (user) loginUrl.searchParams.set('error', 'not-allowed');

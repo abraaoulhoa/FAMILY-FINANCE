@@ -12,7 +12,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip,
   XAxis, YAxis, PieChart, Pie, Cell
 } from 'recharts';
-import { isAllowedEmail, allowedEmails } from '@/lib/auth';
+import { isAllowedGoogleUser, allowedEmails } from '@/lib/auth';
 import type { TransactionRow } from '@/lib/database.types';
 import { supabase } from '@/lib/supabase';
 
@@ -21,25 +21,12 @@ type Transaction = {
   amount: number; type: 'income' | 'expense'; method: string;
 };
 
-const initialTransactions: Transaction[] = [
-  { id:'1', description:'Salário', category:'Salário', date:'2026-11-05', amount:4000, type:'income', method:'Transferência' },
-  { id:'2', description:'Moradia', category:'Moradia', date:'2026-11-07', amount:1750, type:'expense', method:'Pix' },
-  { id:'3', description:'Água', category:'Contas da casa', date:'2026-11-08', amount:120, type:'expense', method:'Pix' },
-  { id:'4', description:'Energia elétrica', category:'Contas da casa', date:'2026-11-10', amount:130, type:'expense', method:'Pix' },
-  { id:'5', description:'Internet e celular', category:'Contas da casa', date:'2026-11-11', amount:120, type:'expense', method:'Cartão' },
-  { id:'6', description:'Gás', category:'Contas da casa', date:'2026-11-12', amount:150, type:'expense', method:'Pix' },
-  { id:'7', description:'Transporte', category:'Transporte', date:'2026-11-14', amount:300, type:'expense', method:'Débito' },
-  { id:'8', description:'Mercado', category:'Alimentação', date:'2026-11-16', amount:700, type:'expense', method:'Cartão' },
-];
-
 const money = (v:number) => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const categories = ['Moradia','Alimentação','Contas da casa','Transporte','Saúde','Educação','Lazer','Compras','Salário','Renda extra','Outros'];
 const colors = ['#2878D0','#55A6E8','#80C5F2','#163F70','#9BBFE5','#B9D7F3'];
-const demoSessionKey = 'family-finance-demo-email';
 
 export default function HomePage() {
   const router = useRouter();
-  const demoMode = process.env.NODE_ENV === 'development' && !supabase;
   const [transactions,setTransactions] = useState<Transaction[]>([]);
   const [userEmail,setUserEmail] = useState<string|null>(null);
   const [userId,setUserId] = useState<string|null>(null);
@@ -57,19 +44,6 @@ export default function HomePage() {
   useEffect(() => {
     const client = supabase;
     if (!client) {
-      if (demoMode) {
-        const savedEmail = sessionStorage.getItem(demoSessionKey);
-        if (!savedEmail || !isAllowedEmail(savedEmail)) {
-          router.replace('/login');
-          return;
-        }
-        setUserEmail(savedEmail.trim().toLowerCase());
-        setCloudStatus('Modo demonstração');
-        const savedTransactions = localStorage.getItem('family-finance-transactions');
-        setTransactions(savedTransactions ? JSON.parse(savedTransactions) : initialTransactions);
-        setLoadingData(false);
-        return;
-      }
       router.replace('/login?error=setup');
       return;
     }
@@ -84,7 +58,7 @@ export default function HomePage() {
         router.replace(error?.name === 'AuthSessionMissingError' ? '/login' : '/login?error=session');
         return;
       }
-      if (!isAllowedEmail(user.email)) {
+      if (!isAllowedGoogleUser(user.email, user.app_metadata.provider)) {
         router.replace('/login?error=not-allowed');
         return;
       }
@@ -135,23 +109,17 @@ export default function HomePage() {
 
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       if (!session) router.replace('/login');
-      else if (session.user.email && isAllowedEmail(session.user.email)) {
+      else if (session.user.email && isAllowedGoogleUser(session.user.email, session.user.app_metadata.provider)) {
         setUserEmail(session.user.email.trim().toLowerCase());
         setUserId(session.user.id);
-      }
+      } else router.replace('/login?error=not-allowed');
     });
 
     return () => {
       active = false;
       subscription.unsubscribe();
     };
-  }, [demoMode, router]);
-
-  useEffect(() => {
-    if (demoMode && userEmail) {
-      localStorage.setItem('family-finance-transactions',JSON.stringify(transactions));
-    }
-  },[demoMode,transactions,userEmail]);
+  }, [router]);
 
   const visible = useMemo(() => transactions.filter(t => t.date.startsWith(month)),[transactions,month]);
   const income = visible.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
@@ -170,13 +138,6 @@ export default function HomePage() {
     e.preventDefault();
     const amount = Number(form.amount.replace(',','.'));
     if (!form.description.trim() || !Number.isFinite(amount) || amount<=0) return;
-    if (demoMode && userEmail) {
-      setTransactions(prev=>[{...form,id:crypto.randomUUID(),amount},...prev]);
-      setDashboardError('');
-      setShowModal(false);
-      setForm({...form,description:'',amount:''});
-      return;
-    }
     if (!supabase || !familyId || !userId) {
       setDashboardError('Não foi possível salvar: a conta não está vinculada a uma família.');
       return;
@@ -204,10 +165,6 @@ export default function HomePage() {
   }
   async function removeTransaction(id:string) {
     if (!confirm('Excluir este lançamento?')) return;
-    if (demoMode && userEmail) {
-      setTransactions(prev=>prev.filter(t=>t.id!==id));
-      return;
-    }
     if (!supabase || !familyId) {
       setDashboardError('Não foi possível excluir: a conta não está vinculada a uma família.');
       return;
@@ -222,11 +179,6 @@ export default function HomePage() {
     setDashboardError('');
   }
   async function signOut() {
-    if (demoMode) {
-      sessionStorage.removeItem(demoSessionKey);
-      router.replace('/login');
-      return;
-    }
     if (!supabase) {
       router.replace('/login?error=setup');
       return;
@@ -260,8 +212,7 @@ export default function HomePage() {
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={()=>setMobileOpen(true)}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="cloud-pill"><span/> {cloudStatus}</span><button className="icon-button"><Bell size={18}/></button><button className="logout-button" onClick={signOut}><LogOut size={15}/> Sair</button><div className={`user-avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div></div></header>
       <div className="content">
-        <div className="page-heading"><div><div className="eyebrow">SEGUNDA-FEIRA, 23 DE NOVEMBRO DE 2026</div><h1>{active==='Visão geral'?'Visão geral':active}</h1><p>Acompanhe e organize o dinheiro da família em um só lugar.</p></div><div className="heading-actions"><input className="month-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||(!familyId&&!demoMode)}><Plus size={18}/> Novo lançamento</button></div></div>
-        {demoMode&&<div className="dashboard-notice demo" role="status">Modo de demonstração: os lançamentos ficam neste navegador e não são sincronizados com a nuvem.</div>}
+        <div className="page-heading"><div><div className="eyebrow">SEGUNDA-FEIRA, 23 DE NOVEMBRO DE 2026</div><h1>{active==='Visão geral'?'Visão geral':active}</h1><p>Acompanhe e organize o dinheiro da família em um só lugar.</p></div><div className="heading-actions"><input className="month-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||!familyId}><Plus size={18}/> Novo lançamento</button></div></div>
         {loadingData&&<div className="dashboard-notice" role="status">Carregando os dados da família...</div>}
         {dashboardError&&<div className="dashboard-notice error" role="alert">{dashboardError}</div>}
 
@@ -278,11 +229,11 @@ export default function HomePage() {
           </section>
           <section className="panel transactions-panel"><div className="panel-heading"><div><h2>Últimos lançamentos</h2><p>Movimentações do orçamento familiar</p></div><button className="text-button" onClick={()=>setActive('Lançamentos')}>Ver todos <span>→</span></button></div><TransactionTable items={filtered.slice(0,5)} onDelete={removeTransaction}/></section>
         </>: active==='Lançamentos'?<section className="panel transactions-panel"><div className="panel-heading"><div><h2>Todos os lançamentos</h2><p>Receitas e despesas do mês selecionado</p></div><div className="search-box"><Search size={16}/><input placeholder="Buscar lançamento..." value={query} onChange={e=>setQuery(e.target.value)}/></div></div><TransactionTable items={filtered} onDelete={removeTransaction}/></section>
-        :<section className="panel coming-soon"><div className="coming-icon"><ChartNoAxesCombined size={28}/></div><h2>{active} está no planejamento</h2><p>Este módulo será conectado aos lançamentos e ao orçamento familiar nas próximas etapas.</p><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||(!familyId&&!demoMode)}><Plus size={18}/> Adicionar lançamento</button></section>}
+        :<section className="panel coming-soon"><div className="coming-icon"><ChartNoAxesCombined size={28}/></div><h2>{active} está no planejamento</h2><p>Este módulo será conectado aos lançamentos e ao orçamento familiar nas próximas etapas.</p><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||!familyId}><Plus size={18}/> Adicionar lançamento</button></section>}
         <footer>© 2026 Family Finance <span>Feito para cuidar do que importa.</span></footer>
       </div>
     </main>
-    {showModal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowModal(false)}}><form className="modal" onSubmit={addTransaction}><div className="modal-head"><div><h2>Novo lançamento</h2><p>Registre uma movimentação da família.</p></div><button type="button" className="icon-button" onClick={()=>setShowModal(false)}><X/></button></div><div className="type-switch"><button type="button" className={form.type==='expense'?'active expense':''} onClick={()=>setForm({...form,type:'expense'})}>Despesa</button><button type="button" className={form.type==='income'?'active income':''} onClick={()=>setForm({...form,type:'income'})}>Receita</button></div><label>Descrição<input required placeholder="Ex.: Compra no mercado" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><label>Valor (R$)<input required inputMode="decimal" placeholder="0,00" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></label><div className="form-row"><label>Categoria<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.filter(c=>form.type==='income'?['Salário','Renda extra','Outros'].includes(c):!['Salário','Renda extra'].includes(c)).map(c=><option key={c}>{c}</option>)}</select></label><label>Data<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div><label>Forma de pagamento<select value={form.method} onChange={e=>setForm({...form,method:e.target.value})}>{['Pix','Dinheiro','Débito','Cartão','Transferência','Boleto'].map(x=><option key={x}>{x}</option>)}</select></label><div className="modal-actions"><button type="button" className="secondary-button" onClick={()=>setShowModal(false)}>Cancelar</button><button className="primary-button" type="submit" disabled={loadingData||(!familyId&&!demoMode)}>Salvar lançamento</button></div></form></div>}
+    {showModal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowModal(false)}}><form className="modal" onSubmit={addTransaction}><div className="modal-head"><div><h2>Novo lançamento</h2><p>Registre uma movimentação da família.</p></div><button type="button" className="icon-button" onClick={()=>setShowModal(false)}><X/></button></div><div className="type-switch"><button type="button" className={form.type==='expense'?'active expense':''} onClick={()=>setForm({...form,type:'expense'})}>Despesa</button><button type="button" className={form.type==='income'?'active income':''} onClick={()=>setForm({...form,type:'income'})}>Receita</button></div><label>Descrição<input required placeholder="Ex.: Compra no mercado" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><label>Valor (R$)<input required inputMode="decimal" placeholder="0,00" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></label><div className="form-row"><label>Categoria<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.filter(c=>form.type==='income'?['Salário','Renda extra','Outros'].includes(c):!['Salário','Renda extra'].includes(c)).map(c=><option key={c}>{c}</option>)}</select></label><label>Data<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div><label>Forma de pagamento<select value={form.method} onChange={e=>setForm({...form,method:e.target.value})}>{['Pix','Dinheiro','Débito','Cartão','Transferência','Boleto'].map(x=><option key={x}>{x}</option>)}</select></label><div className="modal-actions"><button type="button" className="secondary-button" onClick={()=>setShowModal(false)}>Cancelar</button><button className="primary-button" type="submit" disabled={loadingData||!familyId}>Salvar lançamento</button></div></form></div>}
   </div>;
 }
 
