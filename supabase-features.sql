@@ -188,3 +188,62 @@ grant update on public.families to authenticated;
 grant select, insert, update, delete on public.payment_cards, public.recurring_bills, public.savings_goals to authenticated;
 grant execute on function public.pay_recurring_bill(uuid, date) to authenticated;
 revoke all on function public.pay_recurring_bill(uuid, date) from public, anon;
+
+-- Onboarding and shareable family invitations.
+create table if not exists public.family_invites (
+  code text primary key,
+  family_id uuid not null references public.families(id) on delete cascade,
+  created_by uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+alter table public.family_invites enable row level security;
+revoke all on public.family_invites from anon, authenticated;
+
+create or replace function public.create_family_for_current_user(family_name text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare new_family uuid;
+begin
+  if auth.uid() is null then raise exception using errcode = '42501', message = 'Authentication required'; end if;
+  if exists (select 1 from public.family_members where user_id = auth.uid()) then
+    raise exception using errcode = '23505', message = 'User already belongs to a family';
+  end if;
+  insert into public.families(name) values (coalesce(nullif(trim(family_name), ''), 'Minha família')) returning id into new_family;
+  insert into public.family_members(family_id, user_id, role) values (new_family, auth.uid(), 'owner');
+  return new_family;
+end;
+$$;
+
+create or replace function public.create_family_invite(target_family uuid)
+returns text language plpgsql security definer set search_path = '' as $$
+declare new_code text;
+begin
+  if not public.is_family_member(target_family) then
+    raise exception using errcode = '42501', message = 'Family membership required';
+  end if;
+  new_code := upper(substr(encode(gen_random_bytes(6), 'hex'), 1, 10));
+  insert into public.family_invites(code, family_id, created_by) values (new_code, target_family, auth.uid());
+  return new_code;
+end;
+$$;
+
+create or replace function public.join_family_with_code(invite_code text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare target_family uuid;
+begin
+  if auth.uid() is null then raise exception using errcode = '42501', message = 'Authentication required'; end if;
+  if exists (select 1 from public.family_members where user_id = auth.uid()) then
+    raise exception using errcode = '23505', message = 'User already belongs to a family';
+  end if;
+  select family_id into target_family from public.family_invites where code = upper(trim(invite_code));
+  if target_family is null then raise exception using errcode = '22023', message = 'Invalid invitation code'; end if;
+  insert into public.family_members(family_id, user_id, role) values (target_family, auth.uid(), 'member');
+  return target_family;
+end;
+$$;
+
+revoke all on function public.create_family_for_current_user(text) from public, anon;
+revoke all on function public.create_family_invite(uuid) from public, anon;
+revoke all on function public.join_family_with_code(text) from public, anon;
+grant execute on function public.create_family_for_current_user(text) to authenticated;
+grant execute on function public.create_family_invite(uuid) to authenticated;
+grant execute on function public.join_family_with_code(text) to authenticated;

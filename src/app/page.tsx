@@ -110,6 +110,7 @@ export default function HomePage() {
   const [loadingData, setLoadingData] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dashboardError, setDashboardError] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [cloudStatus, setCloudStatus] = useState('Conectando...');
   const [month, setMonth] = useState(currentMonth);
   const [active, setActive] = useState<PageName>('Visão geral');
@@ -180,9 +181,7 @@ export default function HomePage() {
         return;
       }
       if (!membership) {
-        setDashboardError('Esta conta ainda não foi associada a uma família. Conclua a configuração no Supabase.');
-        setCloudStatus('Família não configurada');
-        setLoadingData(false);
+        router.replace('/familia');
         return;
       }
 
@@ -569,6 +568,15 @@ export default function HomePage() {
     setDashboardError('');
   }
 
+  async function createInvite() {
+    if (!supabase || !familyId) return;
+    setSaving(true);
+    const { data, error } = await supabase.rpc('create_family_invite', { target_family: familyId });
+    setSaving(false);
+    if (error) setDashboardError(`Não foi possível gerar o convite: ${error.message}`);
+    else { setInviteCode(data); setDashboardError(''); }
+  }
+
   async function signOut() {
     if (!supabase) {
       router.replace('/login?error=setup');
@@ -877,6 +885,13 @@ export default function HomePage() {
                   {saving ? 'Salvando...' : 'Salvar configurações'}
                 </button>
               </form>
+              <div className="settings-invite">
+                <div><h3>Convidar alguém</h3><p>Gere um código para outra pessoa entrar nesta família.</p></div>
+                <button type="button" className="secondary-button" onClick={() => void createInvite()} disabled={saving || loadingData || !familyId}>
+                  {saving ? 'Gerando...' : 'Gerar código de convite'}
+                </button>
+                {inviteCode && <p className="invite-code" role="status">{inviteCode}<small>Compartilhe este código com segurança.</small></p>}
+              </div>
             </section>
           )}
 
