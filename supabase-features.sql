@@ -220,7 +220,7 @@ begin
   if not public.is_family_member(target_family) then
     raise exception using errcode = '42501', message = 'Family membership required';
   end if;
-  new_code := upper(substr(encode(gen_random_bytes(6), 'hex'), 1, 10));
+  new_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
   insert into public.family_invites(code, family_id, created_by) values (new_code, target_family, auth.uid());
   return new_code;
 end;
