@@ -20,12 +20,17 @@ export default function FamilySetupPage() {
     void (async () => {
       const { data: { user }, error: userError } = await supabase.auth.getUser();
       if (!active) return;
-      if (userError || !user || !isAllowedGoogleUser(user.email, user.app_metadata.provider)) {
+      if (userError || !user) {
         router.replace('/login?error=session');
         return;
       }
+      if (!isAllowedGoogleUser(user.email, user.app_metadata.provider)) {
+        router.replace('/login?error=session');
+        return;
+      }
+      const authenticatedUserId = user.id;
       const { data, error: membershipError } = await supabase.from('family_members')
-        .select('family_id').eq('user_id', user.id).limit(1).maybeSingle();
+        .select('family_id').eq('user_id', authenticatedUserId).limit(1).maybeSingle();
       if (!active) return;
       if (membershipError) setError(`Não foi possível verificar sua família: ${membershipError.message}`);
       else if (data) router.replace('/');
