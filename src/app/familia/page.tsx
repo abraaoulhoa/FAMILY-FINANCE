@@ -20,7 +20,7 @@ export default function FamilySetupPage() {
     void (async () => {
       const { data: { user }, error: userError } = await supabase.auth.getUser();
       if (!active) return;
-      if (userError || !isAllowedGoogleUser(user?.email, user?.app_metadata.provider)) {
+      if (userError || !user || !isAllowedGoogleUser(user.email, user.app_metadata.provider)) {
         router.replace('/login?error=session');
         return;
       }
