@@ -198,6 +198,18 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      create_family_for_current_user: {
+        Args: { family_name: string };
+        Returns: string;
+      };
+      create_family_invite: {
+        Args: { target_family: string };
+        Returns: string;
+      };
+      join_family_with_code: {
+        Args: { invite_code: string };
+        Returns: string;
+      };
       pay_recurring_bill: {
         Args: { target_bill: string; paid_on?: string };
         Returns: string;
