@@ -3,43 +3,140 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  LayoutDashboard, ArrowLeftRight, CreditCard, CalendarDays, Target,
-  ChartNoAxesCombined, Settings, Plus, Search, Bell, ChevronDown,
-  TrendingUp, TrendingDown, Wallet, Menu, X, Trash2, PiggyBank,
-  Home, ShoppingCart, Car, HeartPulse, GraduationCap, Ellipsis, LogOut
+  ArrowLeftRight, Bell, CalendarDays, Car, Check, CreditCard, FileDown,
+  GraduationCap, HeartPulse, Home, LayoutDashboard, LogOut, Menu, Pause,
+  Pencil, PiggyBank, Play, Plus, Search, Settings, ShoppingCart, Target,
+  Trash2, TrendingDown, TrendingUp, Wallet, X
 } from 'lucide-react';
 import {
-  Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip,
-  XAxis, YAxis, PieChart, Pie, Cell
+  Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
+  Tooltip, XAxis, YAxis
 } from 'recharts';
-import { isAllowedGoogleUser, allowedEmails } from '@/lib/auth';
-import type { TransactionRow } from '@/lib/database.types';
+import { allowedEmails, isAllowedGoogleUser } from '@/lib/auth';
+import type {
+  PaymentCardRow, RecurringBillRow, SavingsGoalRow, TransactionRow
+} from '@/lib/database.types';
 import { supabase } from '@/lib/supabase';
 
 type Transaction = {
-  id: string; description: string; category: string; date: string;
-  amount: number; type: 'income' | 'expense'; method: string;
+  id: string;
+  description: string;
+  category: string;
+  date: string;
+  amount: number;
+  type: 'income' | 'expense';
+  method: string;
+  cardId: string | null;
 };
 
-const money = (v:number) => v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-const categories = ['Moradia','Alimentação','Contas da casa','Transporte','Saúde','Educação','Lazer','Compras','Salário','Renda extra','Outros'];
-const colors = ['#2878D0','#55A6E8','#80C5F2','#163F70','#9BBFE5','#B9D7F3'];
+type CardForm = {
+  name: string;
+  brand: string;
+  lastFour: string;
+  creditLimit: string;
+  closingDay: string;
+  dueDay: string;
+};
+
+type BillForm = {
+  description: string;
+  category: string;
+  amount: string;
+  dueDay: string;
+  paymentMethod: string;
+};
+
+type GoalForm = {
+  title: string;
+  targetAmount: string;
+  currentAmount: string;
+  targetDate: string;
+};
+
+type ModalType = 'transaction' | 'card' | 'bill' | 'goal' | null;
+type PageName =
+  | 'Visão geral'
+  | 'Lançamentos'
+  | 'Cartões'
+  | 'Contas recorrentes'
+  | 'Metas'
+  | 'Relatórios'
+  | 'Configurações';
+
+const categories = [
+  'Moradia', 'Alimentação', 'Contas da casa', 'Transporte', 'Saúde',
+  'Educação', 'Lazer', 'Compras', 'Salário', 'Renda extra', 'Outros'
+];
+const paymentMethods = ['Pix', 'Dinheiro', 'Débito', 'Cartão', 'Transferência', 'Boleto'];
+const chartColors = ['#2878D0', '#55A6E8', '#80C5F2', '#163F70', '#9BBFE5', '#B9D7F3'];
+const money = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const today = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+const currentMonth = () => today().slice(0, 7);
+const parseAmount = (value: string) => {
+  const normalized = value.includes(',')
+    ? value.replace(/\./g, '').replace(',', '.')
+    : value;
+  return Number(normalized);
+};
+const formatDate = (value: string) => new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR');
+
+function toTransaction(row: TransactionRow): Transaction {
+  return {
+    id: row.id,
+    description: row.description,
+    category: row.category,
+    date: row.transaction_date,
+    amount: Number(row.amount),
+    type: row.type,
+    method: row.payment_method,
+    cardId: row.card_id,
+  };
+}
 
 export default function HomePage() {
   const router = useRouter();
-  const [transactions,setTransactions] = useState<Transaction[]>([]);
-  const [userEmail,setUserEmail] = useState<string|null>(null);
-  const [userId,setUserId] = useState<string|null>(null);
-  const [familyId,setFamilyId] = useState<string|null>(null);
-  const [loadingData,setLoadingData] = useState(true);
-  const [dashboardError,setDashboardError] = useState('');
-  const [month,setMonth] = useState('2026-11');
-  const [active,setActive] = useState('Visão geral');
-  const [query,setQuery] = useState('');
-  const [showModal,setShowModal] = useState(false);
-  const [mobileOpen,setMobileOpen] = useState(false);
-  const [form,setForm] = useState({description:'',amount:'',type:'expense' as 'income'|'expense',category:'Alimentação',date:new Date().toISOString().slice(0,10),method:'Pix'});
-  const [cloudStatus,setCloudStatus] = useState('Conectando...');
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [cards, setCards] = useState<PaymentCardRow[]>([]);
+  const [bills, setBills] = useState<RecurringBillRow[]>([]);
+  const [goals, setGoals] = useState<SavingsGoalRow[]>([]);
+  const [familyId, setFamilyId] = useState<string | null>(null);
+  const [familyName, setFamilyName] = useState('Minha família');
+  const [settingsName, setSettingsName] = useState('');
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [loadingData, setLoadingData] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [dashboardError, setDashboardError] = useState('');
+  const [cloudStatus, setCloudStatus] = useState('Conectando...');
+  const [month, setMonth] = useState(currentMonth);
+  const [active, setActive] = useState<PageName>('Visão geral');
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [showModal, setShowModal] = useState<ModalType>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const [transactionForm, setTransactionForm] = useState({
+    description: '',
+    amount: '',
+    type: 'expense' as 'income' | 'expense',
+    category: 'Alimentação',
+    date: today(),
+    method: 'Pix',
+    cardId: '',
+  });
+  const [cardForm, setCardForm] = useState<CardForm>({
+    name: '', brand: 'Visa', lastFour: '', creditLimit: '', closingDay: '1', dueDay: '10'
+  });
+  const [billForm, setBillForm] = useState<BillForm>({
+    description: '', category: 'Contas da casa', amount: '', dueDay: '10', paymentMethod: 'Pix'
+  });
+  const [goalForm, setGoalForm] = useState<GoalForm>({
+    title: '', targetAmount: '', currentAmount: '0', targetDate: ''
+  });
 
   useEffect(() => {
     const client = supabase;
@@ -47,33 +144,35 @@ export default function HomePage() {
       router.replace('/login?error=setup');
       return;
     }
+    const supabaseClient = client;
 
-    let active = true;
-    async function loadFamilyTransactions(client: NonNullable<typeof supabase>) {
+    let activeEffect = true;
+    async function loadFamilyData() {
       setLoadingData(true);
       setDashboardError('');
-      const { data: { user }, error } = await client.auth.getUser();
-      if (!active) return;
-      if (error || !user?.email) {
-        router.replace(error?.name === 'AuthSessionMissingError' ? '/login' : '/login?error=session');
+      const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
+      if (!activeEffect) return;
+      if (userError || !user?.email) {
+        router.replace(userError?.name === 'AuthSessionMissingError' ? '/login' : '/login?error=session');
         return;
       }
       if (!isAllowedGoogleUser(user.email, user.app_metadata.provider)) {
         router.replace('/login?error=not-allowed');
         return;
       }
+
       setUserEmail(user.email.trim().toLowerCase());
       setUserId(user.id);
       setCloudStatus('Supabase autenticado');
 
-      const { data: membership, error: membershipError } = await client
+      const { data: membership, error: membershipError } = await supabaseClient
         .from('family_members')
         .select('family_id')
         .eq('user_id', user.id)
         .order('created_at', { ascending: true })
         .limit(1)
         .maybeSingle();
-      if (!active) return;
+      if (!activeEffect) return;
       if (membershipError) {
         setDashboardError(`Não foi possível carregar a família: ${membershipError.message}`);
         setCloudStatus('Erro de conexão');
@@ -86,98 +185,390 @@ export default function HomePage() {
         setLoadingData(false);
         return;
       }
-      setFamilyId(membership.family_id);
 
-      const { data: rows, error: transactionsError } = await client
-        .from('transactions')
-        .select('*')
-        .eq('family_id', membership.family_id)
-        .order('transaction_date', { ascending: false })
-        .order('created_at', { ascending: false });
-      if (!active) return;
-      if (transactionsError) {
-        setDashboardError(`Não foi possível carregar os lançamentos: ${transactionsError.message}`);
-        setCloudStatus('Erro de conexão');
-        setLoadingData(false);
-        return;
+      const id = membership.family_id;
+      setFamilyId(id);
+      const [familyResult, transactionResult, cardResult, billResult, goalResult] = await Promise.all([
+        supabaseClient.from('families').select('name').eq('id', id).maybeSingle(),
+        supabaseClient.from('transactions').select('*').eq('family_id', id)
+          .order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
+        supabaseClient.from('payment_cards').select('*').eq('family_id', id).order('created_at', { ascending: true }),
+        supabaseClient.from('recurring_bills').select('*').eq('family_id', id).order('due_day', { ascending: true }),
+        supabaseClient.from('savings_goals').select('*').eq('family_id', id).order('created_at', { ascending: false }),
+      ]);
+      if (!activeEffect) return;
+
+      if (familyResult.error) {
+        setDashboardError(`Não foi possível carregar as configurações da família: ${familyResult.error.message}`);
+      } else if (familyResult.data) {
+        setFamilyName(familyResult.data.name);
+        setSettingsName(familyResult.data.name);
       }
-      setTransactions(rows.map(toTransaction));
-      setCloudStatus('Supabase conectado');
+      if (transactionResult.error) {
+        setDashboardError(`Não foi possível carregar os lançamentos: ${transactionResult.error.message}`);
+      } else {
+        setTransactions((transactionResult.data ?? []).map(toTransaction));
+      }
+      if (cardResult.error) {
+        setDashboardError(`Não foi possível carregar os cartões. Execute a migração do módulo financeiro no Supabase: ${cardResult.error.message}`);
+      } else {
+        setCards(cardResult.data ?? []);
+      }
+      if (billResult.error) {
+        setDashboardError(`Não foi possível carregar as contas recorrentes. Execute a migração do módulo financeiro no Supabase: ${billResult.error.message}`);
+      } else {
+        setBills(billResult.data ?? []);
+      }
+      if (goalResult.error) {
+        setDashboardError(`Não foi possível carregar as metas. Execute a migração do módulo financeiro no Supabase: ${goalResult.error.message}`);
+      } else {
+        setGoals(goalResult.data ?? []);
+      }
+
+      const hasDataError = [familyResult.error, transactionResult.error, cardResult.error, billResult.error, goalResult.error]
+        .some(Boolean);
+      setCloudStatus(hasDataError ? 'Conexão parcial' : 'Supabase conectado');
       setLoadingData(false);
     }
-    void loadFamilyTransactions(client);
+    void loadFamilyData();
 
-    const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
-      if (!session) router.replace('/login');
-      else if (session.user.email && isAllowedGoogleUser(session.user.email, session.user.app_metadata.provider)) {
+    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((_event, session) => {
+      if (!session) {
+        router.replace('/login');
+      } else if (session.user.email && isAllowedGoogleUser(session.user.email, session.user.app_metadata.provider)) {
         setUserEmail(session.user.email.trim().toLowerCase());
         setUserId(session.user.id);
-      } else router.replace('/login?error=not-allowed');
+      } else {
+        router.replace('/login?error=not-allowed');
+      }
     });
 
     return () => {
-      active = false;
+      activeEffect = false;
       subscription.unsubscribe();
     };
   }, [router]);
 
-  const visible = useMemo(() => transactions.filter(t => t.date.startsWith(month)),[transactions,month]);
-  const income = visible.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0);
-  const expenses = visible.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0);
-  const balance = income-expenses;
-  const filtered = visible.filter(t => (t.description+' '+t.category).toLowerCase().includes(query.toLowerCase()));
-  const pieData = categories.map(c=>({name:c,value:visible.filter(t=>t.type==='expense'&&t.category===c).reduce((s,t)=>s+t.amount,0)})).filter(x=>x.value>0);
-  const chartData = Array.from({length:6},(_,i)=>{
-    const d = new Date(`${month}-01T12:00:00`); d.setDate(1); d.setMonth(d.getMonth()+i-5);
-    const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
-    const items = transactions.filter(t=>t.date.startsWith(key));
-    return {month:d.toLocaleDateString('pt-BR',{month:'short'}), receitas:items.filter(t=>t.type==='income').reduce((s,t)=>s+t.amount,0), despesas:items.filter(t=>t.type==='expense').reduce((s,t)=>s+t.amount,0)};
+  const visible = useMemo(
+    () => transactions.filter(transaction => transaction.date.startsWith(month)),
+    [transactions, month]
+  );
+  const income = visible.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
+  const expenses = visible.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
+  const balance = income - expenses;
+  const filtered = visible.filter(transaction => {
+    const matchesText = `${transaction.description} ${transaction.category} ${transaction.method}`
+      .toLowerCase().includes(query.toLowerCase());
+    return matchesText && (typeFilter === 'all' || transaction.type === typeFilter);
   });
+  const categoryData = categories.map(category => ({
+    name: category,
+    value: visible.filter(transaction => transaction.type === 'expense' && transaction.category === category)
+      .reduce((sum, item) => sum + item.amount, 0),
+  })).filter(item => item.value > 0).sort((a, b) => b.value - a.value);
+  const chartData = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(`${month}-01T12:00:00`);
+    date.setMonth(date.getMonth() + index - 5);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+    const items = transactions.filter(transaction => transaction.date.startsWith(key));
+    return {
+      month: date.toLocaleDateString('pt-BR', { month: 'short' }),
+      receitas: items.filter(item => item.type === 'income').reduce((sum, item) => sum + item.amount, 0),
+      despesas: items.filter(item => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0),
+    };
+  });
+  const pageDate = new Date().toLocaleDateString('pt-BR', {
+    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+  }).toLocaleUpperCase('pt-BR');
 
-  async function addTransaction(e:React.FormEvent) {
-    e.preventDefault();
-    const amount = Number(form.amount.replace(',','.'));
-    if (!form.description.trim() || !Number.isFinite(amount) || amount<=0) return;
+  function openTransaction(transaction?: Transaction) {
+    setEditingId(transaction?.id ?? null);
+    setTransactionForm(transaction ? {
+      description: transaction.description,
+      amount: transaction.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
+      type: transaction.type,
+      category: transaction.category,
+      date: transaction.date,
+      method: transaction.method,
+      cardId: transaction.cardId ?? '',
+    } : {
+      description: '', amount: '', type: 'expense', category: 'Alimentação',
+      date: today(), method: 'Pix', cardId: ''
+    });
+    setDashboardError('');
+    setShowModal('transaction');
+  }
+
+  function openCard(card?: PaymentCardRow) {
+    setEditingId(card?.id ?? null);
+    setCardForm(card ? {
+      name: card.name, brand: card.brand, lastFour: card.last_four ?? '',
+      creditLimit: String(card.credit_limit), closingDay: String(card.closing_day), dueDay: String(card.due_day)
+    } : { name: '', brand: 'Visa', lastFour: '', creditLimit: '', closingDay: '1', dueDay: '10' });
+    setDashboardError('');
+    setShowModal('card');
+  }
+
+  function openBill(bill?: RecurringBillRow) {
+    setEditingId(bill?.id ?? null);
+    setBillForm(bill ? {
+      description: bill.description, category: bill.category, amount: String(bill.amount),
+      dueDay: String(bill.due_day), paymentMethod: bill.payment_method
+    } : { description: '', category: 'Contas da casa', amount: '', dueDay: '10', paymentMethod: 'Pix' });
+    setDashboardError('');
+    setShowModal('bill');
+  }
+
+  function openGoal(goal?: SavingsGoalRow) {
+    setEditingId(goal?.id ?? null);
+    setGoalForm(goal ? {
+      title: goal.title, targetAmount: String(goal.target_amount),
+      currentAmount: String(goal.current_amount), targetDate: goal.target_date ?? ''
+    } : { title: '', targetAmount: '', currentAmount: '0', targetDate: '' });
+    setDashboardError('');
+    setShowModal('goal');
+  }
+
+  async function saveTransaction(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = parseAmount(transactionForm.amount);
+    if (!transactionForm.description.trim() || !Number.isFinite(amount) || amount <= 0) {
+      setDashboardError('Informe uma descrição e um valor maior que zero.');
+      return;
+    }
     if (!supabase || !familyId || !userId) {
       setDashboardError('Não foi possível salvar: a conta não está vinculada a uma família.');
       return;
     }
 
-    const { data, error } = await supabase.from('transactions').insert({
+    setSaving(true);
+    const payload = {
       family_id: familyId,
       created_by: userId,
-      description: form.description.trim(),
-      category: form.category,
-      type: form.type,
+      description: transactionForm.description.trim(),
+      category: transactionForm.category,
+      type: transactionForm.type,
       amount,
-      transaction_date: form.date,
-      payment_method: form.method,
-    }).select().single();
-    if (error) {
-      setDashboardError(`Não foi possível salvar o lançamento: ${error.message}`);
+      transaction_date: transactionForm.date,
+      payment_method: transactionForm.method,
+      card_id: transactionForm.method === 'Cartão' ? transactionForm.cardId || null : null,
+    };
+    const result = editingId
+      ? await supabase.from('transactions').update(payload).eq('id', editingId)
+        .eq('family_id', familyId).select().single()
+      : await supabase.from('transactions').insert(payload).select().single();
+    setSaving(false);
+    if (result.error) {
+      setDashboardError(`Não foi possível salvar o lançamento: ${result.error.message}`);
       return;
     }
 
-    setTransactions(prev=>[toTransaction(data),...prev]);
-    setDashboardError('');
-    setShowModal(false);
-    setForm({...form,description:'',amount:''});
+    const saved = toTransaction(result.data);
+    setTransactions(previous => editingId
+      ? previous.map(item => item.id === saved.id ? saved : item)
+      : [saved, ...previous]);
+    closeModal();
   }
-  async function removeTransaction(id:string) {
-    if (!confirm('Excluir este lançamento?')) return;
-    if (!supabase || !familyId) {
-      setDashboardError('Não foi possível excluir: a conta não está vinculada a uma família.');
+
+  async function saveCard(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const creditLimit = parseAmount(cardForm.creditLimit || '0');
+    const closingDay = Number(cardForm.closingDay);
+    const dueDay = Number(cardForm.dueDay);
+    if (!cardForm.name.trim() || !Number.isFinite(creditLimit) || creditLimit < 0
+      || closingDay < 1 || closingDay > 31 || dueDay < 1 || dueDay > 31
+      || (cardForm.lastFour && !/^\d{4}$/.test(cardForm.lastFour))) {
+      setDashboardError('Confira o nome, o limite, os dias de fechamento/vencimento e os quatro últimos dígitos.');
       return;
     }
-    const { data, error } = await supabase.from('transactions').delete().eq('id',id).eq('family_id',familyId).select('id').single();
+    if (!supabase || !familyId) return;
+    setSaving(true);
+    const payload = {
+      family_id: familyId, name: cardForm.name.trim(), brand: cardForm.brand,
+      last_four: cardForm.lastFour || null, credit_limit: creditLimit, closing_day: closingDay, due_day: dueDay
+    };
+    const result = editingId
+      ? await supabase.from('payment_cards').update(payload).eq('id', editingId).eq('family_id', familyId).select().single()
+      : await supabase.from('payment_cards').insert(payload).select().single();
+    setSaving(false);
+    if (result.error) {
+      setDashboardError(`Não foi possível salvar o cartão: ${result.error.message}`);
+      return;
+    }
+    setCards(previous => editingId
+      ? previous.map(item => item.id === result.data.id ? result.data : item)
+      : [...previous, result.data]);
+    closeModal();
+  }
+
+  async function saveBill(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = parseAmount(billForm.amount);
+    const dueDay = Number(billForm.dueDay);
+    if (!billForm.description.trim() || !Number.isFinite(amount) || amount <= 0 || dueDay < 1 || dueDay > 31) {
+      setDashboardError('Informe a descrição, um valor maior que zero e um vencimento entre 1 e 31.');
+      return;
+    }
+    if (!supabase || !familyId) return;
+    setSaving(true);
+    const payload = {
+      family_id: familyId, description: billForm.description.trim(), category: billForm.category,
+      amount, due_day: dueDay, payment_method: billForm.paymentMethod
+    };
+    const result = editingId
+      ? await supabase.from('recurring_bills').update(payload).eq('id', editingId)
+        .eq('family_id', familyId).select().single()
+      : await supabase.from('recurring_bills').insert(payload).select().single();
+    setSaving(false);
+    if (result.error) {
+      setDashboardError(`Não foi possível salvar a conta recorrente: ${result.error.message}`);
+      return;
+    }
+    setBills(previous => editingId
+      ? previous.map(item => item.id === result.data.id ? result.data : item)
+      : [...previous, result.data].sort((a, b) => a.due_day - b.due_day));
+    closeModal();
+  }
+
+  async function saveGoal(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const targetAmount = parseAmount(goalForm.targetAmount);
+    const currentAmount = parseAmount(goalForm.currentAmount || '0');
+    if (!goalForm.title.trim() || !Number.isFinite(targetAmount) || targetAmount <= 0
+      || !Number.isFinite(currentAmount) || currentAmount < 0) {
+      setDashboardError('Informe um nome, uma meta maior que zero e um saldo não negativo.');
+      return;
+    }
+    if (!supabase || !familyId) return;
+    setSaving(true);
+    const payload = {
+      family_id: familyId, title: goalForm.title.trim(), target_amount: targetAmount,
+      current_amount: currentAmount, target_date: goalForm.targetDate || null
+    };
+    const result = editingId
+      ? await supabase.from('savings_goals').update(payload).eq('id', editingId)
+        .eq('family_id', familyId).select().single()
+      : await supabase.from('savings_goals').insert(payload).select().single();
+    setSaving(false);
+    if (result.error) {
+      setDashboardError(`Não foi possível salvar a meta: ${result.error.message}`);
+      return;
+    }
+    setGoals(previous => editingId
+      ? previous.map(item => item.id === result.data.id ? result.data : item)
+      : [result.data, ...previous]);
+    closeModal();
+  }
+
+  async function removeTransaction(id: string) {
+    if (!window.confirm('Excluir este lançamento?')) return;
+    if (!supabase || !familyId) return;
+    const { data, error } = await supabase.from('transactions').delete()
+      .eq('id', id).eq('family_id', familyId).select('id').single();
     if (error) {
       setDashboardError(`Não foi possível excluir o lançamento: ${error.message}`);
       return;
     }
-    if (!data) return;
-    setTransactions(prev=>prev.filter(t=>t.id!==id));
+    if (data) setTransactions(previous => previous.filter(item => item.id !== id));
+  }
+
+  async function removeCard(card: PaymentCardRow) {
+    if (!window.confirm(`Excluir o cartão "${card.name}"? Lançamentos associados serão mantidos sem vínculo ao cartão.`)) return;
+    if (!supabase || !familyId) return;
+    const { error } = await supabase.from('payment_cards').delete().eq('id', card.id).eq('family_id', familyId);
+    if (error) {
+      setDashboardError(`Não foi possível excluir o cartão: ${error.message}`);
+      return;
+    }
+    setCards(previous => previous.filter(item => item.id !== card.id));
+    setTransactions(previous => previous.map(item => item.cardId === card.id ? { ...item, cardId: null } : item));
+  }
+
+  async function removeBill(bill: RecurringBillRow) {
+    if (!window.confirm(`Excluir a conta recorrente "${bill.description}"?`)) return;
+    if (!supabase || !familyId) return;
+    const { error } = await supabase.from('recurring_bills').delete().eq('id', bill.id).eq('family_id', familyId);
+    if (error) {
+      setDashboardError(`Não foi possível excluir a conta recorrente: ${error.message}`);
+      return;
+    }
+    setBills(previous => previous.filter(item => item.id !== bill.id));
+  }
+
+  async function removeGoal(goal: SavingsGoalRow) {
+    if (!window.confirm(`Excluir a meta "${goal.title}"?`)) return;
+    if (!supabase || !familyId) return;
+    const { error } = await supabase.from('savings_goals').delete().eq('id', goal.id).eq('family_id', familyId);
+    if (error) {
+      setDashboardError(`Não foi possível excluir a meta: ${error.message}`);
+      return;
+    }
+    setGoals(previous => previous.filter(item => item.id !== goal.id));
+  }
+
+  async function toggleBill(bill: RecurringBillRow) {
+    if (!supabase || !familyId) return;
+    const { data, error } = await supabase.from('recurring_bills').update({ is_active: !bill.is_active })
+      .eq('id', bill.id).eq('family_id', familyId).select().single();
+    if (error) {
+      setDashboardError(`Não foi possível atualizar a conta: ${error.message}`);
+      return;
+    }
+    setBills(previous => previous.map(item => item.id === data.id ? data : item));
+  }
+
+  async function payBill(bill: RecurringBillRow) {
+    if (!supabase || !familyId) return;
+    if (month !== currentMonth()) {
+      setDashboardError('Selecione o mês atual para registrar o pagamento desta conta.');
+      return;
+    }
+    if (bill.last_paid_date?.startsWith(month)) {
+      setDashboardError('Esta conta já foi marcada como paga neste mês.');
+      return;
+    }
+    if (!window.confirm(`Registrar o pagamento de ${money(bill.amount)} para "${bill.description}"? Isso também criará uma despesa nos lançamentos.`)) return;
+    setSaving(true);
+    const { data: transactionId, error } = await supabase.rpc('pay_recurring_bill', {
+      target_bill: bill.id,
+      paid_on: today(),
+    });
+    setSaving(false);
+    if (error) {
+      setDashboardError(`Não foi possível registrar o pagamento: ${error.message}`);
+      return;
+    }
+
+    const { data: row, error: loadError } = await supabase.from('transactions').select('*')
+      .eq('id', transactionId).eq('family_id', familyId).single();
+    if (loadError) {
+      setDashboardError(`Pagamento registrado, mas não foi possível atualizar a lista de lançamentos: ${loadError.message}`);
+    } else {
+      setTransactions(previous => [toTransaction(row), ...previous]);
+      setDashboardError('');
+    }
+    setBills(previous => previous.map(item => item.id === bill.id ? { ...item, last_paid_date: today() } : item));
+  }
+
+  async function saveFamilySettings(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = settingsName.trim();
+    if (!name) {
+      setDashboardError('Informe o nome da família.');
+      return;
+    }
+    if (!supabase || !familyId) return;
+    setSaving(true);
+    const { error } = await supabase.from('families').update({ name }).eq('id', familyId).select('id').single();
+    setSaving(false);
+    if (error) {
+      setDashboardError(`Não foi possível salvar as configurações: ${error.message}`);
+      return;
+    }
+    setFamilyName(name);
     setDashboardError('');
   }
+
   async function signOut() {
     if (!supabase) {
       router.replace('/login?error=setup');
@@ -192,65 +583,475 @@ export default function HomePage() {
     router.refresh();
   }
 
-  const nav = [
-    {name:'Visão geral',icon:LayoutDashboard},{name:'Lançamentos',icon:ArrowLeftRight},
-    {name:'Cartões',icon:CreditCard},{name:'Contas recorrentes',icon:CalendarDays},
-    {name:'Metas',icon:Target},{name:'Relatórios',icon:ChartNoAxesCombined}
+  function closeModal() {
+    setShowModal(null);
+    setEditingId(null);
+    setDashboardError('');
+  }
+
+  function exportReport() {
+    const escapeCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
+    const rows = [
+      ['Data', 'Descrição', 'Tipo', 'Categoria', 'Forma de pagamento', 'Valor'],
+      ...filtered.map(item => [
+        formatDate(item.date), item.description,
+        item.type === 'income' ? 'Receita' : 'Despesa',
+        item.category, item.method, item.amount.toFixed(2).replace('.', ',')
+      ])
+    ];
+    const content = `\uFEFF${rows.map(row => row.map(escapeCell).join(';')).join('\r\n')}`;
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `family-finance-${month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const nav: { name: PageName; icon: typeof LayoutDashboard }[] = [
+    { name: 'Visão geral', icon: LayoutDashboard },
+    { name: 'Lançamentos', icon: ArrowLeftRight },
+    { name: 'Cartões', icon: CreditCard },
+    { name: 'Contas recorrentes', icon: CalendarDays },
+    { name: 'Metas', icon: Target },
+    { name: 'Relatórios', icon: TrendingUp },
   ];
   const accountColor = userEmail === allowedEmails[0] ? 'account-green' : 'account-purple';
-  const Sidebar = () => <aside className={`sidebar ${mobileOpen?'open':''}`}>
-    <div className="brand"><div className="brand-icon"><Wallet size={22}/></div><div><strong>family finance</strong><small>GESTÃO FAMILIAR</small></div><button className="close-mobile" onClick={()=>setMobileOpen(false)}><X/></button></div>
-    <div className="family-switch"><div className="avatar">F</div><div><b>Minha família</b><small>Orçamento compartilhado</small></div><ChevronDown size={16}/></div>
-    <span className="nav-label">MENU PRINCIPAL</span>
-    <nav>{nav.map(n=><button key={n.name} className={`nav-item ${active===n.name?'selected':''}`} onClick={()=>{setActive(n.name);setMobileOpen(false)}}><n.icon size={18}/>{n.name}{n.name==='Lançamentos'&&<span className="nav-count">{transactions.length}</span>}</button>)}</nav>
-    <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><PiggyBank size={20}/></div><b>Pequenos passos, grandes conquistas.</b><p>Organizem juntos o futuro financeiro da família.</p></div><button className="nav-item"><Settings size={18}/> Configurações</button><div className="profile"><div className={`avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div><div><b>Conta familiar</b><small>{userEmail}</small></div><Ellipsis size={18}/></div></div>
-  </aside>;
 
-  return <div className="app-shell">
-    <Sidebar/>
-    {mobileOpen&&<div className="scrim" onClick={()=>setMobileOpen(false)}/>}
-    <main className="main">
-      <header className="topbar"><button className="mobile-menu" onClick={()=>setMobileOpen(true)}><Menu/></button><div className="breadcrumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="cloud-pill"><span/> {cloudStatus}</span><button className="icon-button"><Bell size={18}/></button><button className="logout-button" onClick={signOut}><LogOut size={15}/> Sair</button><div className={`user-avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div></div></header>
-      <div className="content">
-        <div className="page-heading"><div><div className="eyebrow">SEGUNDA-FEIRA, 23 DE NOVEMBRO DE 2026</div><h1>{active==='Visão geral'?'Visão geral':active}</h1><p>Acompanhe e organize o dinheiro da família em um só lugar.</p></div><div className="heading-actions"><input className="month-input" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||!familyId}><Plus size={18}/> Novo lançamento</button></div></div>
-        {loadingData&&<div className="dashboard-notice" role="status">Carregando os dados da família...</div>}
-        {dashboardError&&<div className="dashboard-notice error" role="alert">{dashboardError}</div>}
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+        <div className="brand">
+          <div className="brand-icon"><Wallet size={22} /></div>
+          <div><strong>family finance</strong><small>GESTÃO FAMILIAR</small></div>
+          <button type="button" className="close-mobile" aria-label="Fechar menu" onClick={() => setMobileOpen(false)}><X /></button>
+        </div>
+        <button type="button" className="family-switch" onClick={() => { setActive('Configurações'); setMobileOpen(false); }}>
+          <span className="avatar">F</span>
+          <span><b>{familyName}</b><small>Orçamento compartilhado</small></span>
+          <Settings size={16} />
+        </button>
+        <span className="nav-label">MENU PRINCIPAL</span>
+        <nav>
+          {nav.map(item => {
+            const Icon = item.icon;
+            return (
+              <button type="button" key={item.name} className={`nav-item ${active === item.name ? 'selected' : ''}`}
+                onClick={() => { setActive(item.name); setMobileOpen(false); }}>
+                <Icon size={18} />{item.name}
+                {item.name === 'Lançamentos' && <span className="nav-count">{transactions.length}</span>}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="help-card"><div className="help-icon"><PiggyBank size={20} /></div>
+            <b>Pequenos passos, grandes conquistas.</b>
+            <p>Organizem juntos o futuro financeiro da família.</p>
+          </div>
+          <button type="button" className={`nav-item ${active === 'Configurações' ? 'selected' : ''}`}
+            onClick={() => { setActive('Configurações'); setMobileOpen(false); }}>
+            <Settings size={18} />Configurações
+          </button>
+          <button type="button" className="profile" onClick={() => setActive('Configurações')}>
+            <span className={`avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</span>
+            <span><b>Conta familiar</b><small>{userEmail}</small></span>
+            <Settings size={16} />
+          </button>
+        </div>
+      </aside>
 
-        {active==='Visão geral' ? <>
-          <section className="summary-grid">
-            <div className="summary-card balance-card"><div className="card-top"><span>Saldo do período</span><div className="metric-icon blue"><Wallet size={19}/></div></div><div className="metric-value">{money(balance)}</div><div className="metric-foot"><span className="positive-dot"/> Resultado das receitas menos despesas</div></div>
-            <div className="summary-card"><div className="card-top"><span>Receitas</span><div className="metric-icon green"><TrendingUp size={19}/></div></div><div className="metric-value">{money(income)}</div><div className="metric-foot muted">Total recebido no período</div></div>
-            <div className="summary-card"><div className="card-top"><span>Despesas</span><div className="metric-icon red"><TrendingDown size={19}/></div></div><div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">Total gasto no período</div></div>
-            <div className="summary-card"><div className="card-top"><span>Taxa de economia</span><div className="metric-icon purple"><PiggyBank size={19}/></div></div><div className="metric-value">{income>0?Math.max(0,(balance/income)*100).toFixed(1):'0,0'}%</div><div className="metric-foot muted">Percentual da renda preservado</div></div>
-          </section>
-          <section className="dashboard-grid">
-            <div className="panel chart-panel"><div className="panel-heading"><div><h2>Fluxo financeiro</h2><p>Receitas e despesas nos últimos 6 meses</p></div><span className="legend"><i className="legend-income"/> Receitas <i className="legend-expense"/> Despesas</span></div><div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{top:10,right:8,left:0,bottom:0}}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2878D0" stopOpacity={.22}/><stop offset="100%" stopColor="#2878D0" stopOpacity={0}/></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#F08A8A" stopOpacity={.18}/><stop offset="100%" stopColor="#F08A8A" stopOpacity={0}/></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EDF1F6"/><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fill:'#8996A8',fontSize:12}}/><YAxis axisLine={false} tickLine={false} tick={{fill:'#8996A8',fontSize:11}} tickFormatter={v=>`R$${v/1000}k`} width={48}/><Tooltip formatter={(v:any)=>money(Number(v))}/><Area type="monotone" dataKey="receitas" stroke="#2878D0" strokeWidth={2.5} fill="url(#incomeFill)"/><Area type="monotone" dataKey="despesas" stroke="#EF8888" strokeWidth={2.5} fill="url(#expenseFill)"/></AreaChart></ResponsiveContainer></div></div>
-            <div className="panel category-panel"><div className="panel-heading"><div><h2>Despesas por categoria</h2><p>Distribuição dos gastos</p></div><button className="more-button">•••</button></div>{pieData.length?<><div className="donut-wrap"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={pieData} dataKey="value" nameKey="name" innerRadius={58} outerRadius={82} paddingAngle={3} stroke="none">{pieData.map((_,i)=><Cell key={i} fill={colors[i%colors.length]}/>)}</Pie><Tooltip formatter={(v:any)=>money(Number(v))}/></PieChart></ResponsiveContainer><div className="donut-center"><b>{money(expenses)}</b><small>Total gasto</small></div></div><div className="category-legend">{pieData.slice(0,4).map((p,i)=><div key={p.name}><span><i style={{background:colors[i%colors.length]}}/>{p.name}</span><b>{money(p.value)}</b></div>)}</div></>:<div className="empty-chart">Adicione despesas para visualizar as categorias.</div>}</div>
-          </section>
-          <section className="panel transactions-panel"><div className="panel-heading"><div><h2>Últimos lançamentos</h2><p>Movimentações do orçamento familiar</p></div><button className="text-button" onClick={()=>setActive('Lançamentos')}>Ver todos <span>→</span></button></div><TransactionTable items={filtered.slice(0,5)} onDelete={removeTransaction}/></section>
-        </>: active==='Lançamentos'?<section className="panel transactions-panel"><div className="panel-heading"><div><h2>Todos os lançamentos</h2><p>Receitas e despesas do mês selecionado</p></div><div className="search-box"><Search size={16}/><input placeholder="Buscar lançamento..." value={query} onChange={e=>setQuery(e.target.value)}/></div></div><TransactionTable items={filtered} onDelete={removeTransaction}/></section>
-        :<section className="panel coming-soon"><div className="coming-icon"><ChartNoAxesCombined size={28}/></div><h2>{active} está no planejamento</h2><p>Este módulo será conectado aos lançamentos e ao orçamento familiar nas próximas etapas.</p><button className="primary-button" onClick={()=>setShowModal(true)} disabled={loadingData||!familyId}><Plus size={18}/> Adicionar lançamento</button></section>}
-        <footer>© 2026 Family Finance <span>Feito para cuidar do que importa.</span></footer>
-      </div>
-    </main>
-    {showModal&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowModal(false)}}><form className="modal" onSubmit={addTransaction}><div className="modal-head"><div><h2>Novo lançamento</h2><p>Registre uma movimentação da família.</p></div><button type="button" className="icon-button" onClick={()=>setShowModal(false)}><X/></button></div><div className="type-switch"><button type="button" className={form.type==='expense'?'active expense':''} onClick={()=>setForm({...form,type:'expense'})}>Despesa</button><button type="button" className={form.type==='income'?'active income':''} onClick={()=>setForm({...form,type:'income'})}>Receita</button></div><label>Descrição<input required placeholder="Ex.: Compra no mercado" value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><label>Valor (R$)<input required inputMode="decimal" placeholder="0,00" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></label><div className="form-row"><label>Categoria<select value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{categories.filter(c=>form.type==='income'?['Salário','Renda extra','Outros'].includes(c):!['Salário','Renda extra'].includes(c)).map(c=><option key={c}>{c}</option>)}</select></label><label>Data<input required type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value})}/></label></div><label>Forma de pagamento<select value={form.method} onChange={e=>setForm({...form,method:e.target.value})}>{['Pix','Dinheiro','Débito','Cartão','Transferência','Boleto'].map(x=><option key={x}>{x}</option>)}</select></label><div className="modal-actions"><button type="button" className="secondary-button" onClick={()=>setShowModal(false)}>Cancelar</button><button className="primary-button" type="submit" disabled={loadingData||!familyId}>Salvar lançamento</button></div></form></div>}
+      {mobileOpen && <button type="button" className="scrim" aria-label="Fechar menu" onClick={() => setMobileOpen(false)} />}
+      <main className="main">
+        <header className="topbar">
+          <button type="button" className="mobile-menu" aria-label="Abrir menu" onClick={() => setMobileOpen(true)}><Menu /></button>
+          <div className="breadcrumb">Workspace <span>/</span> <b>{active}</b></div>
+          <div className="top-actions">
+            <span className="cloud-pill"><span />{cloudStatus}</span>
+            <button type="button" className="icon-button" aria-label="Ver contas recorrentes" title="Ver contas recorrentes"
+              onClick={() => setActive('Contas recorrentes')}><Bell size={18} /></button>
+            <button type="button" className="logout-button" onClick={signOut}><LogOut size={15} /> Sair</button>
+            <div className={`user-avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div>
+          </div>
+        </header>
+
+        <div className="content">
+          <div className="page-heading">
+            <div><div className="eyebrow">{pageDate}</div><h1>{active}</h1>
+              <p>Acompanhe e organize o dinheiro da família em um só lugar.</p></div>
+            <div className="heading-actions">
+              <input aria-label="Mês de referência" className="month-input" type="month" value={month}
+                onChange={event => setMonth(event.target.value)} />
+              {active !== 'Configurações' && (
+                <button type="button" className="primary-button" onClick={() => openTransaction()}
+                  disabled={loadingData || !familyId}><Plus size={18} /> Novo lançamento</button>
+              )}
+            </div>
+          </div>
+
+          {loadingData && <div className="dashboard-notice" role="status">Carregando os dados da família...</div>}
+          {dashboardError && <div className="dashboard-notice error" role="alert">{dashboardError}</div>}
+
+          {active === 'Visão geral' && (
+            <>
+              <SummaryCards income={income} expenses={expenses} balance={balance} />
+              <section className="dashboard-grid">
+                <div className="panel chart-panel">
+                  <div className="panel-heading"><div><h2>Fluxo financeiro</h2><p>Receitas e despesas nos últimos 6 meses</p></div>
+                    <span className="legend"><i className="legend-income" /> Receitas <i className="legend-expense" /> Despesas</span>
+                  </div>
+                  <div className="chart"><ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#2878D0" stopOpacity={0.22} /><stop offset="100%" stopColor="#2878D0" stopOpacity={0} /></linearGradient>
+                        <linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#F08A8A" stopOpacity={0.18} /><stop offset="100%" stopColor="#F08A8A" stopOpacity={0} /></linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EDF1F6" />
+                      <XAxis dataKey="month" axisLine={false} tickLine={false} tick={{ fill: '#8996A8', fontSize: 12 }} />
+                      <YAxis axisLine={false} tickLine={false} tick={{ fill: '#8996A8', fontSize: 11 }}
+                        tickFormatter={value => `R$${value >= 1000 ? `${(value / 1000).toFixed(0)}k` : value}`} width={48} />
+                      <Tooltip formatter={(value: number) => money(Number(value))} />
+                      <Area type="monotone" dataKey="receitas" stroke="#2878D0" strokeWidth={2.5} fill="url(#incomeFill)" />
+                      <Area type="monotone" dataKey="despesas" stroke="#EF8888" strokeWidth={2.5} fill="url(#expenseFill)" />
+                    </AreaChart>
+                  </ResponsiveContainer></div>
+                </div>
+                <div className="panel category-panel">
+                  <div className="panel-heading"><div><h2>Despesas por categoria</h2><p>Distribuição dos gastos</p></div>
+                    <button type="button" className="text-button" onClick={() => setActive('Relatórios')}>Ver relatório</button>
+                  </div>
+                  {categoryData.length ? <>
+                    <div className="donut-wrap"><ResponsiveContainer width="100%" height="100%">
+                      <PieChart><Pie data={categoryData} dataKey="value" nameKey="name" innerRadius={58} outerRadius={82} paddingAngle={3} stroke="none">
+                        {categoryData.map((item, index) => <Cell key={item.name} fill={chartColors[index % chartColors.length]} />)}
+                      </Pie><Tooltip formatter={(value: number) => money(Number(value))} /></PieChart>
+                    </ResponsiveContainer><div className="donut-center"><b>{money(expenses)}</b><small>Total gasto</small></div></div>
+                    <div className="category-legend">{categoryData.slice(0, 4).map((item, index) =>
+                      <div key={item.name}><span><i style={{ background: chartColors[index % chartColors.length] }} />{item.name}</span><b>{money(item.value)}</b></div>)}
+                    </div>
+                  </> : <div className="empty-chart">Adicione despesas para visualizar as categorias.</div>}
+                </div>
+              </section>
+              <section className="panel transactions-panel">
+                <div className="panel-heading"><div><h2>Últimos lançamentos</h2><p>Movimentações do orçamento familiar</p></div>
+                  <button type="button" className="text-button" onClick={() => setActive('Lançamentos')}>Ver todos <span>→</span></button>
+                </div>
+                <TransactionTable items={filtered.slice(0, 5)} cards={cards}
+                  onEdit={openTransaction} onDelete={removeTransaction} />
+              </section>
+            </>
+          )}
+
+          {active === 'Lançamentos' && (
+            <section className="panel transactions-panel">
+              <div className="panel-heading"><div><h2>Todos os lançamentos</h2><p>Receitas e despesas do mês selecionado</p></div>
+                <div className="transaction-filters">
+                  <div className="search-box"><Search size={16} /><input aria-label="Buscar lançamento"
+                    placeholder="Buscar lançamento..." value={query} onChange={event => setQuery(event.target.value)} /></div>
+                  <select aria-label="Filtrar por tipo" value={typeFilter}
+                    onChange={event => setTypeFilter(event.target.value as typeof typeFilter)}>
+                    <option value="all">Todos</option><option value="income">Receitas</option><option value="expense">Despesas</option>
+                  </select>
+                </div>
+              </div>
+              <TransactionTable items={filtered} cards={cards} onEdit={openTransaction} onDelete={removeTransaction} />
+            </section>
+          )}
+
+          {active === 'Cartões' && (
+            <section className="panel feature-panel">
+              <FeatureHeading title="Cartões da família" description="Acompanhe limites, vencimentos e despesas vinculadas."
+                action="Adicionar cartão" onAdd={() => openCard()} disabled={loadingData || !familyId} />
+              {cards.length ? <div className="feature-grid">{cards.map(card => {
+                const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense' && item.date.startsWith(month))
+                  .reduce((sum, item) => sum + item.amount, 0);
+                const percent = card.credit_limit > 0 ? Math.min(100, used / card.credit_limit * 100) : 0;
+                return <article className="feature-card" key={card.id}>
+                  <div className="card-visual"><CreditCard size={22} /><span>{card.brand}</span></div>
+                  <div className="feature-card-title"><div><h3>{card.name}</h3><p>{card.last_four ? `•••• ${card.last_four}` : 'Cartão familiar'}</p></div>
+                    <div className="row-actions">
+                      <button type="button" className="delete-button" title="Editar cartão" aria-label={`Editar ${card.name}`} onClick={() => openCard(card)}><Pencil size={15} /></button>
+                      <button type="button" className="delete-button" title="Excluir cartão" aria-label={`Excluir ${card.name}`} onClick={() => void removeCard(card)}><Trash2 size={15} /></button>
+                    </div>
+                  </div>
+                  <div className="feature-metrics"><span>Fatura no mês</span><b>{money(used)}</b></div>
+                  <div className="progress-track"><span style={{ width: `${percent}%` }} /></div>
+                  <div className="feature-foot"><span>Limite {money(card.credit_limit)}</span>
+                    <span>Fecha dia {card.closing_day} · vence dia {card.due_day}</span></div>
+                </article>;
+              })}</div> : <EmptyState title="Nenhum cartão cadastrado" text="Adicione cartões para registrar compras e acompanhar os limites." />}
+            </section>
+          )}
+
+          {active === 'Contas recorrentes' && (
+            <section className="panel feature-panel">
+              <FeatureHeading title="Contas recorrentes" description="Organize vencimentos e registre pagamentos mensais."
+                action="Adicionar conta" onAdd={() => openBill()} disabled={loadingData || !familyId} />
+              {bills.length ? <div className="table-scroll"><table><thead><tr>
+                <th>CONTA</th><th>CATEGORIA</th><th>VENCIMENTO</th><th>VALOR</th><th>STATUS NO MÊS</th><th>AÇÕES</th>
+              </tr></thead><tbody>{bills.map(bill => {
+                const paid = bill.last_paid_date?.startsWith(month) ?? false;
+                const due = dueDateForMonth(month, bill.due_day);
+                const overdue = !paid && bill.is_active && due < today();
+                return <tr key={bill.id}>
+                  <td><b className="table-primary">{bill.description}</b><small className="table-secondary">{bill.payment_method}</small></td>
+                  <td><span className="category-tag">{bill.category}</span></td>
+                  <td>Dia {bill.due_day}</td><td>{money(bill.amount)}</td>
+                  <td><span className={`status-pill ${paid ? 'paid' : overdue ? 'overdue' : bill.is_active ? 'pending' : 'inactive'}`}>
+                    {paid ? 'Paga' : overdue ? 'Vencida' : bill.is_active ? 'Pendente' : 'Inativa'}
+                  </span></td>
+                  <td><div className="row-actions">
+                    {!paid && bill.is_active && month === currentMonth() && <button type="button" className="text-button" disabled={saving}
+                      onClick={() => void payBill(bill)}><Check size={14} /> Pagar</button>}
+                    <button type="button" className="delete-button" title="Editar conta" aria-label={`Editar ${bill.description}`} onClick={() => openBill(bill)}><Pencil size={15} /></button>
+                    <button type="button" className="delete-button" title={bill.is_active ? 'Pausar conta' : 'Ativar conta'}
+                      aria-label={bill.is_active ? 'Pausar conta' : 'Ativar conta'} onClick={() => void toggleBill(bill)}>
+                      {bill.is_active ? <Pause size={15} /> : <Play size={15} />}
+                    </button>
+                    <button type="button" className="delete-button" title="Excluir conta" aria-label={`Excluir ${bill.description}`} onClick={() => void removeBill(bill)}><Trash2 size={15} /></button>
+                  </div></td>
+                </tr>;
+              })}</tbody></table></div> : <EmptyState title="Nenhuma conta recorrente" text="Cadastre contas fixas para organizar os vencimentos do mês." />}
+              <p className="hint-text">Marcar uma conta como paga também cria uma despesa nos lançamentos e atualiza o painel.</p>
+            </section>
+          )}
+
+          {active === 'Metas' && (
+            <section className="panel feature-panel">
+              <FeatureHeading title="Metas da família" description="Defina objetivos e acompanhe o progresso das economias."
+                action="Criar meta" onAdd={() => openGoal()} disabled={loadingData || !familyId} />
+              {goals.length ? <div className="feature-grid">{goals.map(goal => {
+                const percent = Math.min(100, goal.current_amount / goal.target_amount * 100);
+                return <article className="feature-card goal-card" key={goal.id}>
+                  <div className="feature-card-title"><div className="goal-icon"><Target size={19} /></div>
+                    <div><h3>{goal.title}</h3><p>{goal.target_date ? `Prazo: ${formatDate(goal.target_date)}` : 'Sem prazo definido'}</p></div>
+                    <div className="row-actions">
+                      <button type="button" className="delete-button" title="Atualizar meta" aria-label={`Atualizar ${goal.title}`} onClick={() => openGoal(goal)}><Pencil size={15} /></button>
+                      <button type="button" className="delete-button" title="Excluir meta" aria-label={`Excluir ${goal.title}`} onClick={() => void removeGoal(goal)}><Trash2 size={15} /></button>
+                    </div>
+                  </div>
+                  <div className="goal-values"><b>{money(goal.current_amount)}</b><span>de {money(goal.target_amount)}</span></div>
+                  <div className="progress-track"><span style={{ width: `${percent}%` }} /></div>
+                  <div className="feature-foot"><span>{percent.toFixed(0)}% concluído</span>
+                    {goal.current_amount >= goal.target_amount && <span className="status-pill paid">Concluída</span>}
+                  </div>
+                </article>;
+              })}</div> : <EmptyState title="Nenhuma meta criada" text="Crie uma meta para acompanhar juntos uma viagem, reserva ou compra importante." />}
+            </section>
+          )}
+
+          {active === 'Relatórios' && (
+            <>
+              <SummaryCards income={income} expenses={expenses} balance={balance} />
+              <section className="panel report-panel">
+                <div className="panel-heading"><div><h2>Relatório de {month}</h2><p>Resumo por categoria no período selecionado</p></div>
+                  <button type="button" className="secondary-button export-button" onClick={exportReport}><FileDown size={16} /> Exportar CSV</button>
+                </div>
+                {categoryData.length ? <div className="report-list">{categoryData.map((item, index) => {
+                  const percentage = expenses > 0 ? item.value / expenses * 100 : 0;
+                  return <div className="report-row" key={item.name}>
+                    <div className="report-label"><span><i style={{ background: chartColors[index % chartColors.length] }} />{item.name}</span>
+                      <b>{money(item.value)}</b></div>
+                    <div className="progress-track"><span style={{ width: `${percentage}%`, background: chartColors[index % chartColors.length] }} /></div>
+                  </div>;
+                })}</div> : <EmptyState title="Sem despesas neste mês" text="O relatório será preenchido conforme os lançamentos forem registrados." />}
+              </section>
+              <section className="panel transactions-panel">
+                <div className="panel-heading"><div><h2>Lançamentos do período</h2><p>{filtered.length} registro(s)</p></div>
+                  <button type="button" className="text-button" onClick={() => setActive('Lançamentos')}>Gerenciar lançamentos →</button>
+                </div>
+                <TransactionTable items={filtered} cards={cards} onEdit={openTransaction} onDelete={removeTransaction} />
+              </section>
+            </>
+          )}
+
+          {active === 'Configurações' && (
+            <section className="panel settings-panel">
+              <div className="panel-heading"><div><h2>Configurações da família</h2><p>Preferências compartilhadas e informações da conta.</p></div></div>
+              <form className="settings-form" onSubmit={saveFamilySettings}>
+                <label>Nome da família<input value={settingsName} onChange={event => setSettingsName(event.target.value)}
+                  required maxLength={60} disabled={!familyId} /></label>
+                <div className="settings-account"><div className={`avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div>
+                  <div><b>Conta Google conectada</b><small>{userEmail}</small></div></div>
+                <button type="submit" className="primary-button" disabled={saving || loadingData || !familyId}>
+                  {saving ? 'Salvando...' : 'Salvar configurações'}
+                </button>
+              </form>
+            </section>
+          )}
+
+          <footer>© {new Date().getFullYear()} Family Finance <span>Feito para cuidar do que importa.</span></footer>
+        </div>
+      </main>
+
+      {showModal && <div className="modal-backdrop" onMouseDown={event => {
+        if (event.target === event.currentTarget && !saving) closeModal();
+      }}>
+        {showModal === 'transaction' && <form className="modal" onSubmit={saveTransaction}>
+          <ModalHeader title={editingId ? 'Editar lançamento' : 'Novo lançamento'} onClose={closeModal} disabled={saving} />
+          <div className="type-switch">
+            <button type="button" className={transactionForm.type === 'expense' ? 'active expense' : ''}
+              onClick={() => setTransactionForm(previous => ({ ...previous, type: 'expense' }))}>Despesa</button>
+            <button type="button" className={transactionForm.type === 'income' ? 'active income' : ''}
+              onClick={() => setTransactionForm(previous => ({ ...previous, type: 'income' }))}>Receita</button>
+          </div>
+          <label>Descrição<input required maxLength={120} placeholder="Ex.: Compra no mercado" value={transactionForm.description}
+            onChange={event => setTransactionForm(previous => ({ ...previous, description: event.target.value }))} /></label>
+          <label>Valor (R$)<input required inputMode="decimal" placeholder="0,00" value={transactionForm.amount}
+            onChange={event => setTransactionForm(previous => ({ ...previous, amount: event.target.value }))} /></label>
+          <div className="form-row">
+            <label>Categoria<select value={transactionForm.category} onChange={event => setTransactionForm(previous => ({ ...previous, category: event.target.value }))}>
+              {categories.filter(category => transactionForm.type === 'income'
+                ? ['Salário', 'Renda extra', 'Outros'].includes(category)
+                : !['Salário', 'Renda extra'].includes(category)).map(category => <option key={category}>{category}</option>)}
+            </select></label>
+            <label>Data<input required type="date" value={transactionForm.date}
+              onChange={event => setTransactionForm(previous => ({ ...previous, date: event.target.value }))} /></label>
+          </div>
+          <label>Forma de pagamento<select value={transactionForm.method} onChange={event => setTransactionForm(previous => ({
+            ...previous, method: event.target.value, cardId: event.target.value === 'Cartão' ? previous.cardId : ''
+          }))}>{paymentMethods.map(method => <option key={method}>{method}</option>)}</select></label>
+          {transactionForm.method === 'Cartão' && <label>Cartão<select value={transactionForm.cardId}
+            onChange={event => setTransactionForm(previous => ({ ...previous, cardId: event.target.value }))}>
+            <option value="">Sem cartão específico</option>{cards.map(card =>
+              <option key={card.id} value={card.id}>{card.name}{card.last_four ? ` •••• ${card.last_four}` : ''}</option>)}
+          </select></label>}
+          <ModalActions onCancel={closeModal} saving={saving} label={editingId ? 'Salvar alterações' : 'Salvar lançamento'} />
+        </form>}
+
+        {showModal === 'card' && <form className="modal" onSubmit={saveCard}>
+          <ModalHeader title={editingId ? 'Editar cartão' : 'Adicionar cartão'} onClose={closeModal} disabled={saving} />
+          <label>Nome do cartão<input required maxLength={60} placeholder="Ex.: Cartão principal" value={cardForm.name}
+            onChange={event => setCardForm(previous => ({ ...previous, name: event.target.value }))} /></label>
+          <div className="form-row">
+            <label>Bandeira<select value={cardForm.brand} onChange={event => setCardForm(previous => ({ ...previous, brand: event.target.value }))}>
+              {['Visa', 'Mastercard', 'Elo', 'American Express', 'Outro'].map(brand => <option key={brand}>{brand}</option>)}
+            </select></label>
+            <label>Últimos 4 dígitos<input inputMode="numeric" maxLength={4} pattern="[0-9]{4}" placeholder="Opcional" value={cardForm.lastFour}
+              onChange={event => setCardForm(previous => ({ ...previous, lastFour: event.target.value.replace(/\D/g, '') }))} /></label>
+          </div>
+          <label>Limite (R$)<input inputMode="decimal" placeholder="0,00" value={cardForm.creditLimit}
+            onChange={event => setCardForm(previous => ({ ...previous, creditLimit: event.target.value }))} /></label>
+          <div className="form-row">
+            <label>Dia de fechamento<input required type="number" min="1" max="31" value={cardForm.closingDay}
+              onChange={event => setCardForm(previous => ({ ...previous, closingDay: event.target.value }))} /></label>
+            <label>Dia de vencimento<input required type="number" min="1" max="31" value={cardForm.dueDay}
+              onChange={event => setCardForm(previous => ({ ...previous, dueDay: event.target.value }))} /></label>
+          </div>
+          <ModalActions onCancel={closeModal} saving={saving} label={editingId ? 'Salvar alterações' : 'Adicionar cartão'} />
+        </form>}
+
+        {showModal === 'bill' && <form className="modal" onSubmit={saveBill}>
+          <ModalHeader title={editingId ? 'Editar conta recorrente' : 'Adicionar conta recorrente'} onClose={closeModal} disabled={saving} />
+          <label>Descrição<input required maxLength={120} placeholder="Ex.: Internet" value={billForm.description}
+            onChange={event => setBillForm(previous => ({ ...previous, description: event.target.value }))} /></label>
+          <div className="form-row">
+            <label>Valor (R$)<input required inputMode="decimal" placeholder="0,00" value={billForm.amount}
+              onChange={event => setBillForm(previous => ({ ...previous, amount: event.target.value }))} /></label>
+            <label>Dia de vencimento<input required type="number" min="1" max="31" value={billForm.dueDay}
+              onChange={event => setBillForm(previous => ({ ...previous, dueDay: event.target.value }))} /></label>
+          </div>
+          <div className="form-row">
+            <label>Categoria<select value={billForm.category} onChange={event => setBillForm(previous => ({ ...previous, category: event.target.value }))}>
+              {categories.filter(category => !['Salário', 'Renda extra'].includes(category)).map(category => <option key={category}>{category}</option>)}
+            </select></label>
+            <label>Forma de pagamento<select value={billForm.paymentMethod} onChange={event => setBillForm(previous => ({ ...previous, paymentMethod: event.target.value }))}>
+              {paymentMethods.map(method => <option key={method}>{method}</option>)}
+            </select></label>
+          </div>
+          <ModalActions onCancel={closeModal} saving={saving} label={editingId ? 'Salvar alterações' : 'Adicionar conta'} />
+        </form>}
+
+        {showModal === 'goal' && <form className="modal" onSubmit={saveGoal}>
+          <ModalHeader title={editingId ? 'Atualizar meta' : 'Criar meta'} onClose={closeModal} disabled={saving} />
+          <label>Nome da meta<input required maxLength={80} placeholder="Ex.: Reserva de emergência" value={goalForm.title}
+            onChange={event => setGoalForm(previous => ({ ...previous, title: event.target.value }))} /></label>
+          <div className="form-row">
+            <label>Valor desejado (R$)<input required inputMode="decimal" placeholder="0,00" value={goalForm.targetAmount}
+              onChange={event => setGoalForm(previous => ({ ...previous, targetAmount: event.target.value }))} /></label>
+            <label>Valor guardado (R$)<input inputMode="decimal" placeholder="0,00" value={goalForm.currentAmount}
+              onChange={event => setGoalForm(previous => ({ ...previous, currentAmount: event.target.value }))} /></label>
+          </div>
+          <label>Data desejada<input type="date" value={goalForm.targetDate}
+            onChange={event => setGoalForm(previous => ({ ...previous, targetDate: event.target.value }))} /></label>
+          <ModalActions onCancel={closeModal} saving={saving} label={editingId ? 'Salvar meta' : 'Criar meta'} />
+        </form>}
+      </div>}
+    </div>
+  );
+}
+
+function dueDateForMonth(month: string, day: number) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const lastDay = new Date(year, monthNumber, 0).getDate();
+  return `${month}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+}
+
+function SummaryCards({ income, expenses, balance }: { income: number; expenses: number; balance: number }) {
+  const savingsRate = income > 0 ? Math.max(0, balance / income * 100).toFixed(1).replace('.', ',') : '0,0';
+  return <section className="summary-grid">
+    <div className="summary-card balance-card"><div className="card-top"><span>Saldo do período</span><div className="metric-icon blue"><Wallet size={19} /></div></div>
+      <div className="metric-value">{money(balance)}</div><div className="metric-foot"><span className="positive-dot" /> Resultado das receitas menos despesas</div></div>
+    <div className="summary-card"><div className="card-top"><span>Receitas</span><div className="metric-icon green"><TrendingUp size={19} /></div></div>
+      <div className="metric-value">{money(income)}</div><div className="metric-foot muted">Total recebido no período</div></div>
+    <div className="summary-card"><div className="card-top"><span>Despesas</span><div className="metric-icon red"><TrendingDown size={19} /></div></div>
+      <div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">Total gasto no período</div></div>
+    <div className="summary-card"><div className="card-top"><span>Taxa de economia</span><div className="metric-icon purple"><PiggyBank size={19} /></div></div>
+      <div className="metric-value">{savingsRate}%</div><div className="metric-foot muted">Percentual da renda preservado</div></div>
+  </section>;
+}
+
+function FeatureHeading({ title, description, action, onAdd, disabled }: {
+  title: string; description: string; action: string; onAdd: () => void; disabled: boolean
+}) {
+  return <div className="panel-heading feature-heading"><div><h2>{title}</h2><p>{description}</p></div>
+    <button type="button" className="primary-button" onClick={onAdd} disabled={disabled}><Plus size={17} />{action}</button>
   </div>;
 }
 
-function toTransaction(row:TransactionRow):Transaction {
-  return {
-    id: row.id,
-    description: row.description,
-    category: row.category,
-    date: row.transaction_date,
-    amount: Number(row.amount),
-    type: row.type,
-    method: row.payment_method,
-  };
+function EmptyState({ title, text }: { title: string; text: string }) {
+  return <div className="empty-feature"><div className="coming-icon"><Wallet size={24} /></div><h3>{title}</h3><p>{text}</p></div>;
 }
 
-function TransactionTable({items,onDelete}:{items:Transaction[],onDelete:(id:string)=>void|Promise<void>}) {
-  const iconFor=(c:string)=>c==='Moradia'?Home:c==='Alimentação'?ShoppingCart:c==='Transporte'?Car:c==='Saúde'?HeartPulse:c==='Educação'?GraduationCap:Wallet;
-  if(!items.length)return <div className="empty-table">Nenhum lançamento encontrado neste período.</div>;
-  return <div className="table-scroll"><table><thead><tr><th>DESCRIÇÃO</th><th>CATEGORIA</th><th>DATA</th><th>FORMA</th><th>VALOR</th><th/></tr></thead><tbody>{items.map(t=>{const Icon=iconFor(t.category);return <tr key={t.id}><td><div className="transaction-name"><span className={`transaction-icon ${t.type}`}><Icon size={17}/></span><b>{t.description}</b></div></td><td><span className="category-tag">{t.category}</span></td><td>{new Date(t.date+'T12:00:00').toLocaleDateString('pt-BR')}</td><td>{t.method}</td><td className={t.type==='income'?'amount-in':'amount-out'}>{t.type==='income'?'+':'−'} {money(t.amount)}</td><td><button className="delete-button" title="Excluir" onClick={()=>onDelete(t.id)}><Trash2 size={15}/></button></td></tr>})}</tbody></table></div>;
+function TransactionTable({ items, cards, onEdit, onDelete }: {
+  items: Transaction[];
+  cards: PaymentCardRow[];
+  onEdit: (transaction: Transaction) => void;
+  onDelete: (id: string) => void;
+}) {
+  const iconFor = (category: string) => category === 'Moradia' ? Home : category === 'Alimentação' ? ShoppingCart
+    : category === 'Transporte' ? Car : category === 'Saúde' ? HeartPulse
+      : category === 'Educação' ? GraduationCap : Wallet;
+  if (!items.length) return <div className="empty-table">Nenhum lançamento encontrado neste período.</div>;
+  return <div className="table-scroll"><table><thead><tr>
+    <th>DESCRIÇÃO</th><th>CATEGORIA</th><th>DATA</th><th>FORMA</th><th>VALOR</th><th>AÇÕES</th>
+  </tr></thead><tbody>{items.map(transaction => {
+    const Icon = iconFor(transaction.category);
+    const card = cards.find(item => item.id === transaction.cardId);
+    return <tr key={transaction.id}>
+      <td><div className="transaction-name"><span className={`transaction-icon ${transaction.type}`}><Icon size={17} /></span><b>{transaction.description}</b></div></td>
+      <td><span className="category-tag">{transaction.category}</span></td>
+      <td>{formatDate(transaction.date)}</td>
+      <td>{card ? `${transaction.method} · ${card.name}` : transaction.method}</td>
+      <td className={transaction.type === 'income' ? 'amount-in' : 'amount-out'}>{transaction.type === 'income' ? '+' : '−'} {money(transaction.amount)}</td>
+      <td><div className="row-actions">
+        <button type="button" className="delete-button" title="Editar lançamento" aria-label={`Editar ${transaction.description}`}
+          onClick={() => onEdit(transaction)}><Pencil size={15} /></button>
+        <button type="button" className="delete-button" title="Excluir lançamento" aria-label={`Excluir ${transaction.description}`}
+          onClick={() => void onDelete(transaction.id)}><Trash2 size={15} /></button>
+      </div></td>
+    </tr>;
+  })}</tbody></table></div>;
+}
+
+function ModalHeader({ title, onClose, disabled }: { title: string; onClose: () => void; disabled: boolean }) {
+  return <div className="modal-head"><div><h2>{title}</h2><p>Os dados serão compartilhados com a família.</p></div>
+    <button type="button" className="icon-button" aria-label="Fechar" disabled={disabled} onClick={onClose}><X /></button>
+  </div>;
+}
+
+function ModalActions({ onCancel, saving, label }: { onCancel: () => void; saving: boolean; label: string }) {
+  return <div className="modal-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={saving}>Cancelar</button>
+    <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Salvando...' : label}</button>
+  </div>;
 }

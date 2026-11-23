@@ -23,11 +23,12 @@ O app exige as credenciais do Supabase também no desenvolvimento local. Com ela
 3. Em Authentication > Providers, habilite Google e configure o Client ID e o Client Secret de um cliente OAuth criado no Google Cloud. Desabilite os outros provedores de login, incluindo Email/senha. No Google Cloud, cadastre como URI de redirecionamento autorizado `https://cwtlgcnehnngbcvwzfzc.supabase.co/auth/v1/callback`.
 4. Em Authentication > URL Configuration, configure a Site URL de produção como `https://famillyfinance-jade.vercel.app` e permita os redirecionamentos `https://famillyfinance-jade.vercel.app/auth/callback` e `http://localhost:3000/auth/callback`.
 5. No SQL Editor do Supabase, execute `supabase-schema.sql`. O trigger no banco permite autenticação apenas para `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`.
-6. Em Database > Settings / Data API, exponha o esquema `public` à Data API para o app acessar as tabelas; mantenha RLS e as políticas do esquema ativos.
-7. Cada pessoa entra uma vez com sua própria conta Google autorizada. Depois, em Authentication > Users, copie os IDs gerados, crie uma família e associe os dois usuários conforme os comentários no SQL.
-8. Reinicie o servidor local depois de preencher o `.env.local`.
+6. Execute também `supabase-features.sql` para habilitar cartões, contas recorrentes, metas e edição do nome da família, mantendo o acesso restrito por RLS.
+7. Em Database > Settings / Data API, exponha o esquema `public` à Data API para o app acessar as tabelas; mantenha RLS e as políticas do esquema ativos.
+8. Cada pessoa entra uma vez com sua própria conta Google autorizada. Depois, em Authentication > Users, copie os IDs gerados, crie uma família e associe os dois usuários conforme os comentários no SQL.
+9. Reinicie o servidor local depois de preencher o `.env.local`.
 
-O login usa somente Google OAuth e aceita apenas as contas `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`. O callback valida o usuário e o provedor Google, o middleware protege o painel e o banco valida a lista de e-mails autorizados. Os lançamentos são lidos, criados e excluídos na tabela `transactions`, protegida por RLS para os membros da família.
+O login usa somente Google OAuth e aceita apenas as contas `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`. O callback valida o usuário e o provedor Google, o middleware protege o painel e o banco valida a lista de e-mails autorizados. O painel oferece lançamentos com pesquisa, filtros, edição e exclusão; cartões ligados aos lançamentos; contas recorrentes com baixa mensal que cria a despesa; metas; relatórios exportáveis em CSV; e configurações da família. Os dados compartilhados são protegidos por RLS para os membros da família.
 
 ## Publicar
 1. Suba o projeto para um repositório GitHub.
@@ -35,8 +36,11 @@ O login usa somente Google OAuth e aceita apenas as contas `abraaoulhoa@gmail.co
 3. Configure `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_URL` e `NEXT_PUBLIC_FAMILY_FINANCE_SUPABASE_PUBLISHABLE_KEY` nas Environment Variables.
 4. Faça o deploy.
 
-## Próximas etapas
-- Convite e gestão dos usuários da família
-- Cartões, faturas, parcelas e recorrências
-- Orçamento planejado versus realizado
-- Metas e relatórios
+## Funcionalidades
+- Painel mensal com saldo, receitas, despesas e gráficos por período/categoria
+- Lançamentos compartilhados com criação, edição, exclusão, pesquisa e filtros
+- Cadastro de cartões, limites, vencimentos e vínculo a despesas
+- Contas recorrentes com vencimentos e registro de pagamento no histórico
+- Metas financeiras com atualização de progresso
+- Relatórios mensais com exportação CSV
+- Configuração do nome da família

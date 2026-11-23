@@ -2,6 +2,7 @@ export type TransactionRow = {
   id: string;
   family_id: string;
   created_by: string | null;
+  card_id: string | null;
   description: string;
   category: string;
   type: 'income' | 'expense';
@@ -11,9 +12,62 @@ export type TransactionRow = {
   created_at: string;
 };
 
+export type PaymentCardRow = {
+  id: string;
+  family_id: string;
+  name: string;
+  brand: string;
+  last_four: string | null;
+  credit_limit: number;
+  closing_day: number;
+  due_day: number;
+  created_at: string;
+};
+
+export type RecurringBillRow = {
+  id: string;
+  family_id: string;
+  description: string;
+  category: string;
+  amount: number;
+  due_day: number;
+  payment_method: string;
+  is_active: boolean;
+  last_paid_date: string | null;
+  created_at: string;
+};
+
+export type SavingsGoalRow = {
+  id: string;
+  family_id: string;
+  title: string;
+  target_amount: number;
+  current_amount: number;
+  target_date: string | null;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
+      families: {
+        Row: {
+          id: string;
+          name: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          name?: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          name?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
       family_members: {
         Row: {
           family_id: string;
@@ -41,6 +95,7 @@ export type Database = {
           id?: string;
           family_id: string;
           created_by?: string | null;
+          card_id?: string | null;
           description: string;
           category?: string;
           type: 'income' | 'expense';
@@ -53,6 +108,7 @@ export type Database = {
           id?: string;
           family_id?: string;
           created_by?: string | null;
+          card_id?: string | null;
           description?: string;
           category?: string;
           type?: 'income' | 'expense';
@@ -63,9 +119,90 @@ export type Database = {
         };
         Relationships: [];
       };
+      payment_cards: {
+        Row: PaymentCardRow;
+        Insert: {
+          id?: string;
+          family_id: string;
+          name: string;
+          brand?: string;
+          last_four?: string | null;
+          credit_limit?: number;
+          closing_day: number;
+          due_day: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          family_id?: string;
+          name?: string;
+          brand?: string;
+          last_four?: string | null;
+          credit_limit?: number;
+          closing_day?: number;
+          due_day?: number;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      recurring_bills: {
+        Row: RecurringBillRow;
+        Insert: {
+          id?: string;
+          family_id: string;
+          description: string;
+          category?: string;
+          amount: number;
+          due_day: number;
+          payment_method?: string;
+          is_active?: boolean;
+          last_paid_date?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          family_id?: string;
+          description?: string;
+          category?: string;
+          amount?: number;
+          due_day?: number;
+          payment_method?: string;
+          is_active?: boolean;
+          last_paid_date?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      savings_goals: {
+        Row: SavingsGoalRow;
+        Insert: {
+          id?: string;
+          family_id: string;
+          title: string;
+          target_amount: number;
+          current_amount?: number;
+          target_date?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          family_id?: string;
+          title?: string;
+          target_amount?: number;
+          current_amount?: number;
+          target_date?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: { [_ in never]: never };
-    Functions: { [_ in never]: never };
+    Functions: {
+      pay_recurring_bill: {
+        Args: { target_bill: string; paid_on?: string };
+        Returns: string;
+      };
+    };
     Enums: { [_ in never]: never };
     CompositeTypes: { [_ in never]: never };
   };
