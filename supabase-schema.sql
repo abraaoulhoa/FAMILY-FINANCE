@@ -91,6 +91,12 @@ with check (public.is_family_member(family_id));
 create policy "Members can delete family transactions" on public.transactions
 for delete using (public.is_family_member(family_id));
 
+grant usage on schema public to authenticated;
+grant select on public.families, public.family_members, public.transactions to authenticated;
+grant insert, update, delete on public.transactions to authenticated;
+revoke all on function public.is_family_member(uuid) from public, anon;
+grant execute on function public.is_family_member(uuid) to authenticated;
+
 -- Crie a família e associe o primeiro usuário manualmente após cadastrar
 -- os dois usuários em Authentication > Users:
 -- insert into public.families (name) values ('Minha família') returning id;
