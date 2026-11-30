@@ -75,6 +75,7 @@
 .status-pill.overdue{background:#FFF0F0;color:#C64F54}
 .status-pill.pending{background:#FFF7E5;color:#A56A12}
 .status-pill.inactive{background:#F1F3F5;color:#798697}
+.alerts-panel{display:grid;gap:8px;margin:-3px 0 18px}.finance-alert{width:100%;display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border:1px solid #F0DFAF;border-radius:9px;background:#FFFBF1;color:#A56A12}.finance-alert.overdue{border-color:#F0D4D5;background:#FFF7F7;color:#B34F55}.finance-alert.card-alert{border-color:#F3D5C8;background:#FFF8F4;color:#B4603D}.finance-alert>span:nth-child(2){flex:1;min-width:0}.finance-alert b,.finance-alert small{display:block}.finance-alert b{font-size:11px}.finance-alert small{margin-top:3px;font-size:10px;opacity:.8}.finance-alert .alert-link{font-size:10px;font-weight:700;white-space:nowrap}.finance-alert:hover{filter:brightness(.98)}
 .table-primary,.table-secondary{display:block}
 .table-primary{color:#344861;font-size:11px}
 .table-secondary{margin-top:4px;color:#8996A8;font-size:9px}
@@ -126,4 +127,5 @@
   .feature-foot{font-size:8px}
   .option-form{grid-template-columns:1fr}
   .savings-month-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .finance-alert{align-items:flex-start;padding:11px;gap:9px}.finance-alert .alert-link{display:none}.finance-alert b{font-size:10px}.finance-alert small{font-size:9px}
 }

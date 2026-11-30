@@ -294,6 +294,24 @@ export default function HomePage() {
   const income = visible.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
   const expenses = visible.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const balance = income - expenses;
+  const [monthYear, monthNumber] = month.split('-').map(Number);
+  const previousMonth = new Date(monthYear, monthNumber - 2, 1).toISOString().slice(0, 7);
+  const previousTransactions = transactions.filter(transaction => transaction.date.startsWith(previousMonth));
+  const previousIncome = previousTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
+  const previousExpenses = previousTransactions.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
+  const previousBalance = previousIncome - previousExpenses;
+  const billAlerts = bills.filter(bill => {
+    if (!bill.is_active || bill.last_paid_date?.startsWith(month)) return false;
+    const due = dueDateForMonth(month, bill.due_day);
+    return due >= today() && due <= dueDateOffset(7);
+  });
+  const overdueBills = bills.filter(bill => bill.is_active && !bill.last_paid_date?.startsWith(month)
+    && dueDateForMonth(month, bill.due_day) < today());
+  const cardAlerts = cards.map(card => {
+    const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense' && item.date.startsWith(month))
+      .reduce((sum, item) => sum + item.amount, 0);
+    return { card, used, percent: card.credit_limit > 0 ? used / card.credit_limit * 100 : 0 };
+  }).filter(item => item.percent >= 80);
   const selectedYear = Number(month.slice(0, 4));
   const yearlyTransactions = transactions.filter(transaction => transaction.date.startsWith(String(selectedYear)));
   const yearlyIncome = yearlyTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
@@ -760,7 +778,19 @@ export default function HomePage() {
 
           {active === 'Visão geral' && (
             <>
-              <SummaryCards income={income} expenses={expenses} balance={balance} />
+              <SummaryCards income={income} expenses={expenses} balance={balance}
+                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance} />
+              {(overdueBills.length > 0 || billAlerts.length > 0 || cardAlerts.length > 0) && <section className="alerts-panel" aria-label="Alertas financeiros">
+                {overdueBills.map(bill => <button type="button" className="finance-alert overdue" key={`overdue-${bill.id}`} onClick={() => setActive('Contas recorrentes')}>
+                  <Bell size={16} /><span><b>{bill.description} está vencida</b><small>Vencimento dia {bill.due_day} · {money(bill.amount)}</small></span><span className="alert-link">Ver conta →</span>
+                </button>)}
+                {billAlerts.map(bill => <button type="button" className="finance-alert" key={`due-${bill.id}`} onClick={() => setActive('Contas recorrentes')}>
+                  <CalendarDays size={16} /><span><b>{bill.description} vence em breve</b><small>Dia {bill.due_day} · {money(bill.amount)}</small></span><span className="alert-link">Ver conta →</span>
+                </button>)}
+                {cardAlerts.map(({ card, used, percent }) => <button type="button" className="finance-alert card-alert" key={`card-${card.id}`} onClick={() => setActive('Cartões')}>
+                  <CreditCard size={16} /><span><b>{card.name} atingiu {percent.toFixed(0)}% do limite</b><small>{money(used)} de {money(card.credit_limit)}</small></span><span className="alert-link">Ver cartão →</span>
+                </button>)}
+              </section>}
               <SavingsSection year={selectedYear} month={Number(month.slice(5, 7)) - 1} monthly={monthlySavings} yearly={yearlySavings} monthlyTotal={balance} />
               <section className="dashboard-grid">
                 <div className="panel chart-panel">
@@ -909,7 +939,8 @@ export default function HomePage() {
 
           {active === 'Relatórios' && (
             <>
-              <SummaryCards income={income} expenses={expenses} balance={balance} />
+              <SummaryCards income={income} expenses={expenses} balance={balance}
+                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance} />
               <section className="panel report-panel">
                 <div className="panel-heading"><div><h2>Relatório de {month}</h2><p>Resumo por categoria no período selecionado</p></div>
                   <button type="button" className="secondary-button export-button" onClick={exportReport}><FileDown size={16} /> Exportar CSV</button>
@@ -1073,18 +1104,33 @@ function dueDateForMonth(month: string, day: number) {
   return `${month}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
 }
 
-function SummaryCards({ income, expenses, balance }: { income: number; expenses: number; balance: number }) {
+function dueDateOffset(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function SummaryCards({ income, expenses, balance, previousIncome, previousExpenses, previousBalance }: {
+  income: number; expenses: number; balance: number;
+  previousIncome: number; previousExpenses: number; previousBalance: number;
+}) {
   const savingsRate = income > 0 ? Math.max(0, balance / income * 100).toFixed(1).replace('.', ',') : '0,0';
   return <section className="summary-grid">
     <div className="summary-card balance-card"><div className="card-top"><span>Saldo do período</span><div className="metric-icon blue"><Wallet size={19} /></div></div>
-      <div className="metric-value">{money(balance)}</div><div className="metric-foot"><span className="positive-dot" /> Resultado das receitas menos despesas</div></div>
+      <div className="metric-value">{money(balance)}</div><div className="metric-foot"><span className="positive-dot" /> {comparison(balance, previousBalance)} vs. mês anterior</div></div>
     <div className="summary-card"><div className="card-top"><span>Receitas</span><div className="metric-icon green"><TrendingUp size={19} /></div></div>
-      <div className="metric-value">{money(income)}</div><div className="metric-foot muted">Total recebido no período</div></div>
+      <div className="metric-value">{money(income)}</div><div className="metric-foot muted">{comparison(income, previousIncome)} vs. mês anterior</div></div>
     <div className="summary-card"><div className="card-top"><span>Despesas</span><div className="metric-icon red"><TrendingDown size={19} /></div></div>
-      <div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">Total gasto no período</div></div>
+      <div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">{comparison(expenses, previousExpenses)} vs. mês anterior</div></div>
     <div className="summary-card"><div className="card-top"><span>Taxa de economia</span><div className="metric-icon purple"><PiggyBank size={19} /></div></div>
       <div className="metric-value">{savingsRate}%</div><div className="metric-foot muted">Percentual da renda preservado</div></div>
   </section>;
+}
+
+function comparison(current: number, previous: number) {
+  if (previous === 0) return current === 0 ? 'Sem variação' : 'Sem base anterior';
+  const change = ((current - previous) / Math.abs(previous)) * 100;
+  return `${change > 0 ? '+' : ''}${change.toFixed(1).replace('.', ',')}%`;
 }
 
 function SavingsSection({ year, month, monthly, yearly, monthlyTotal }: {
