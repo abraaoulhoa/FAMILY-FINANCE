@@ -9,6 +9,12 @@ export type TransactionRow = {
   amount: number;
   transaction_date: string;
   payment_method: string;
+  source_provider: string | null;
+  external_id: string | null;
+  source_item_id: string | null;
+  source_account_id: string | null;
+  is_pending: boolean;
+  is_transfer: boolean;
   created_at: string;
 };
 
@@ -21,6 +27,19 @@ export type PaymentCardRow = {
   credit_limit: number;
   closing_day: number;
   due_day: number;
+  pluggy_account_id: string | null;
+  pluggy_item_id: string | null;
+  created_at: string;
+};
+
+export type FinancialConnectionRow = {
+  id: string;
+  family_id: string;
+  item_id: string;
+  institution_name: string;
+  status: string;
+  connected_by: string;
+  last_synced_at: string | null;
   created_at: string;
 };
 
@@ -102,6 +121,12 @@ export type Database = {
           amount: number;
           transaction_date?: string;
           payment_method?: string;
+          source_provider?: string | null;
+          external_id?: string | null;
+          source_item_id?: string | null;
+          source_account_id?: string | null;
+          is_pending?: boolean;
+          is_transfer?: boolean;
           created_at?: string;
         };
         Update: {
@@ -115,6 +140,12 @@ export type Database = {
           amount?: number;
           transaction_date?: string;
           payment_method?: string;
+          source_provider?: string | null;
+          external_id?: string | null;
+          source_item_id?: string | null;
+          source_account_id?: string | null;
+          is_pending?: boolean;
+          is_transfer?: boolean;
           created_at?: string;
         };
         Relationships: [];
@@ -130,6 +161,8 @@ export type Database = {
           credit_limit?: number;
           closing_day: number;
           due_day: number;
+          pluggy_account_id?: string | null;
+          pluggy_item_id?: string | null;
           created_at?: string;
         };
         Update: {
@@ -141,6 +174,32 @@ export type Database = {
           credit_limit?: number;
           closing_day?: number;
           due_day?: number;
+          pluggy_account_id?: string | null;
+          pluggy_item_id?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      financial_connections: {
+        Row: FinancialConnectionRow;
+        Insert: {
+          id?: string;
+          family_id: string;
+          item_id: string;
+          institution_name?: string;
+          status?: string;
+          connected_by: string;
+          last_synced_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          family_id?: string;
+          item_id?: string;
+          institution_name?: string;
+          status?: string;
+          connected_by?: string;
+          last_synced_at?: string | null;
           created_at?: string;
         };
         Relationships: [];

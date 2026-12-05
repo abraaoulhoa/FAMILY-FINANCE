@@ -13,6 +13,7 @@ import {
   Tooltip, XAxis, YAxis
 } from 'recharts';
 import { allowedEmails, isAllowedGoogleUser } from '@/lib/auth';
+import PluggyIntegration from '@/app/components/pluggy-integration';
 import type {
   PaymentCardRow, RecurringBillRow, SavingsGoalRow, TransactionRow
 } from '@/lib/database.types';
@@ -27,6 +28,8 @@ type Transaction = {
   type: 'income' | 'expense';
   method: string;
   cardId: string | null;
+  isPending: boolean;
+  isTransfer: boolean;
 };
 
 type CardForm = {
@@ -67,7 +70,7 @@ const defaultCategories = [
   'Moradia', 'Alimentação', 'Contas da casa', 'Transporte', 'Combustível', 'Saúde',
   'Educação', 'Lazer', 'Compras', 'Vestuário', 'Assinaturas', 'Pets', 'Impostos',
   'Viagem', 'Cuidados pessoais', 'Investimentos', 'Salário', 'Renda extra',
-  'Benefícios', 'Reembolso', 'Vendas', 'Outros'
+  'Benefícios', 'Reembolso', 'Vendas', 'Transferência', 'Outros'
 ];
 const defaultPaymentMethods = ['Pix', 'Dinheiro', 'Débito', 'Cartão', 'Cartão de débito', 'Cartão de crédito', 'Transferência', 'TED/DOC', 'Boleto', 'Débito automático', 'Cheque', 'Carteira digital', 'Outro'];
 const chartColors = ['#2878D0', '#55A6E8', '#80C5F2', '#163F70', '#9BBFE5', '#B9D7F3'];
@@ -95,6 +98,8 @@ function toTransaction(row: TransactionRow): Transaction {
     type: row.type,
     method: row.payment_method,
     cardId: row.card_id,
+    isPending: row.is_pending,
+    isTransfer: row.is_transfer,
   };
 }
 
@@ -226,13 +231,14 @@ export default function HomePage() {
 
       const id = membership.family_id;
       setFamilyId(id);
-      const [familyResult, transactionResult, cardResult, billResult, goalResult] = await Promise.all([
+      const [familyResult, transactionResult, cardResult, billResult, goalResult, connectionResult] = await Promise.all([
         supabaseClient.from('families').select('name').eq('id', id).maybeSingle(),
         supabaseClient.from('transactions').select('*').eq('family_id', id)
           .order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
         supabaseClient.from('payment_cards').select('*').eq('family_id', id).order('created_at', { ascending: true }),
         supabaseClient.from('recurring_bills').select('*').eq('family_id', id).order('due_day', { ascending: true }),
         supabaseClient.from('savings_goals').select('*').eq('family_id', id).order('created_at', { ascending: false }),
+        supabaseClient.from('financial_connections').select('id, last_synced_at').eq('family_id', id),
       ]);
       if (!activeEffect) return;
 
@@ -262,11 +268,51 @@ export default function HomePage() {
       } else {
         setGoals(goalResult.data ?? []);
       }
+      if (connectionResult.error) {
+        setDashboardError(`Não foi possível carregar as conexões financeiras. Execute supabase-pluggy.sql: ${connectionResult.error.message}`);
+      }
 
-      const hasDataError = [familyResult.error, transactionResult.error, cardResult.error, billResult.error, goalResult.error]
+      const hasDataError = [familyResult.error, transactionResult.error, cardResult.error, billResult.error, goalResult.error, connectionResult.error]
         .some(Boolean);
       setCloudStatus(hasDataError ? 'Conexão parcial' : 'Supabase conectado');
       setLoadingData(false);
+
+      const staleAfter = Date.now() - 6 * 60 * 60 * 1000;
+      const hasStaleConnection = (connectionResult.data ?? []).some(connection => {
+        const lastSynced = connection.last_synced_at ? Date.parse(connection.last_synced_at) : NaN;
+        return !Number.isFinite(lastSynced) || lastSynced < staleAfter;
+      });
+      if (!hasDataError && hasStaleConnection) {
+        void (async () => {
+          setCloudStatus('Atualizando bancos...');
+          try {
+            const response = await fetch('/api/pluggy/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({}),
+            });
+            const result = await response.json() as { error?: string };
+            if (!response.ok) throw new Error(result.error || 'Não foi possível sincronizar os bancos.');
+            const [updatedTransactions, updatedCards] = await Promise.all([
+              supabaseClient.from('transactions').select('*').eq('family_id', id)
+                .order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
+              supabaseClient.from('payment_cards').select('*').eq('family_id', id).order('created_at', { ascending: true }),
+            ]);
+            if (!activeEffect) return;
+            if (updatedTransactions.error) throw new Error(updatedTransactions.error.message);
+            if (updatedCards.error) throw new Error(updatedCards.error.message);
+            setTransactions((updatedTransactions.data ?? []).map(toTransaction));
+            setCards(updatedCards.data ?? []);
+            setCloudStatus('Supabase conectado');
+          } catch (syncError) {
+            if (!activeEffect) return;
+            setDashboardError(syncError instanceof Error
+              ? `Não foi possível atualizar as contas conectadas: ${syncError.message}`
+              : 'Não foi possível atualizar as contas conectadas.');
+            setCloudStatus('Conexão parcial');
+          }
+        })();
+      }
     }
     void loadFamilyData();
 
@@ -291,12 +337,13 @@ export default function HomePage() {
     () => transactions.filter(transaction => transaction.date.startsWith(month)),
     [transactions, month]
   );
-  const income = visible.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
-  const expenses = visible.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
+  const visibleFinancial = visible.filter(transaction => !transaction.isTransfer);
+  const income = visibleFinancial.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
+  const expenses = visibleFinancial.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const balance = income - expenses;
   const [monthYear, monthNumber] = month.split('-').map(Number);
   const previousMonth = new Date(monthYear, monthNumber - 2, 1).toISOString().slice(0, 7);
-  const previousTransactions = transactions.filter(transaction => transaction.date.startsWith(previousMonth));
+  const previousTransactions = transactions.filter(transaction => transaction.date.startsWith(previousMonth) && !transaction.isTransfer);
   const previousIncome = previousTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
   const previousExpenses = previousTransactions.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const previousBalance = previousIncome - previousExpenses;
@@ -308,18 +355,19 @@ export default function HomePage() {
   const overdueBills = bills.filter(bill => bill.is_active && !bill.last_paid_date?.startsWith(month)
     && dueDateForMonth(month, bill.due_day) < today());
   const cardAlerts = cards.map(card => {
-    const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense' && item.date.startsWith(month))
+    const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense'
+      && !item.isTransfer && item.date.startsWith(month))
       .reduce((sum, item) => sum + item.amount, 0);
     return { card, used, percent: card.credit_limit > 0 ? used / card.credit_limit * 100 : 0 };
   }).filter(item => item.percent >= 80);
   const selectedYear = Number(month.slice(0, 4));
-  const yearlyTransactions = transactions.filter(transaction => transaction.date.startsWith(String(selectedYear)));
+  const yearlyTransactions = transactions.filter(transaction => transaction.date.startsWith(String(selectedYear)) && !transaction.isTransfer);
   const yearlyIncome = yearlyTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
   const yearlyExpenses = yearlyTransactions.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const yearlySavings = yearlyIncome - yearlyExpenses;
   const monthlySavings = Array.from({ length: 12 }, (_, index) => {
     const key = `${selectedYear}-${String(index + 1).padStart(2, '0')}`;
-    const items = transactions.filter(transaction => transaction.date.startsWith(key));
+    const items = transactions.filter(transaction => transaction.date.startsWith(key) && !transaction.isTransfer);
     const received = items.filter(item => item.type === 'income').reduce((sum, item) => sum + item.amount, 0);
     const spent = items.filter(item => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
     return { name: new Date(selectedYear, index, 1).toLocaleDateString('pt-BR', { month: 'short' }), value: received - spent };
@@ -331,14 +379,14 @@ export default function HomePage() {
   });
   const categoryData = categories.map(category => ({
     name: category,
-    value: visible.filter(transaction => transaction.type === 'expense' && transaction.category === category)
+    value: visibleFinancial.filter(transaction => transaction.type === 'expense' && transaction.category === category)
       .reduce((sum, item) => sum + item.amount, 0),
   })).filter(item => item.value > 0).sort((a, b) => b.value - a.value);
   const chartData = Array.from({ length: 6 }, (_, index) => {
     const date = new Date(`${month}-01T12:00:00`);
     date.setMonth(date.getMonth() + index - 5);
     const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-    const items = transactions.filter(transaction => transaction.date.startsWith(key));
+    const items = transactions.filter(transaction => transaction.date.startsWith(key) && !transaction.isTransfer);
     return {
       month: date.toLocaleDateString('pt-BR', { month: 'short' }),
       receitas: items.filter(item => item.type === 'income').reduce((sum, item) => sum + item.amount, 0),
@@ -695,6 +743,26 @@ export default function HomePage() {
   ];
   const accountColor = userEmail === allowedEmails[0] ? 'account-green' : 'account-purple';
 
+  async function reloadFinancialData() {
+    if (!supabase || !familyId) return;
+    const [transactionResult, cardResult] = await Promise.all([
+      supabase.from('transactions').select('*').eq('family_id', familyId)
+        .order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
+      supabase.from('payment_cards').select('*').eq('family_id', familyId).order('created_at', { ascending: true }),
+    ]);
+    if (transactionResult.error) {
+      setDashboardError(`Não foi possível atualizar os lançamentos: ${transactionResult.error.message}`);
+      return;
+    }
+    if (cardResult.error) {
+      setDashboardError(`Não foi possível atualizar os cartões: ${cardResult.error.message}`);
+      return;
+    }
+    setTransactions((transactionResult.data ?? []).map(toTransaction));
+    setCards(cardResult.data ?? []);
+    setDashboardError('');
+  }
+
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
@@ -860,7 +928,8 @@ export default function HomePage() {
               <FeatureHeading title="Cartões da família" description="Acompanhe limites, vencimentos e despesas vinculadas."
                 action="Adicionar cartão" onAdd={() => openCard()} disabled={loadingData || !familyId} />
               {cards.length ? <div className="feature-grid">{cards.map(card => {
-                const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense' && item.date.startsWith(month))
+                const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense'
+                  && !item.isTransfer && item.date.startsWith(month))
                   .reduce((sum, item) => sum + item.amount, 0);
                 const percent = card.credit_limit > 0 ? Math.min(100, used / card.credit_limit * 100) : 0;
                 return <article className="feature-card" key={card.id}>
@@ -994,6 +1063,7 @@ export default function HomePage() {
                 </button>
                 {inviteCode && <p className="invite-code" role="status">{inviteCode}<small>Compartilhe este código com segurança.</small></p>}
               </div>
+              <PluggyIntegration onSynchronized={reloadFinancialData} />
             </section>
           )}
 
@@ -1176,7 +1246,12 @@ function TransactionTable({ items, cards, onEdit, onDelete }: {
     const Icon = iconFor(transaction.category);
     const card = cards.find(item => item.id === transaction.cardId);
     return <tr key={transaction.id}>
-      <td><div className="transaction-name"><span className={`transaction-icon ${transaction.type}`}><Icon size={17} /></span><b>{transaction.description}</b></div></td>
+      <td><div className="transaction-name"><span className={`transaction-icon ${transaction.type}`}><Icon size={17} /></span>
+        <span><b>{transaction.description}</b>
+          {transaction.isPending && <small className="table-secondary">Pendente</small>}
+          {transaction.isTransfer && <small className="table-secondary">Transferência · fora dos totais</small>}
+        </span>
+      </div></td>
       <td><span className="category-tag">{transaction.category}</span></td>
       <td>{formatDate(transaction.date)}</td>
       <td>{card ? `${transaction.method} · ${card.name}` : transaction.method}</td>
