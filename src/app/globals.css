@@ -103,7 +103,7 @@
 .settings-photo-row{display:flex;align-items:center;gap:14px}
 .settings-photo{width:64px;height:64px;border-radius:14px;font-size:20px}
 .settings-photo.user-photo{border-radius:50%}
-.photo-avatar{flex-shrink:0;background-size:cover;background-position:center;background-repeat:no-repeat}
+.avatar.photo-avatar,.user-avatar.photo-avatar{flex-shrink:0;background-size:cover;background-position:center;background-repeat:no-repeat}
 .settings-photo-actions{display:grid;justify-items:start;gap:7px}
 .settings-photo-actions small{color:#8996A8;font-size:10px;line-height:1.5}
 .settings-form .photo-upload-button{position:relative;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
