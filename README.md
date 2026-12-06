@@ -25,10 +25,11 @@ O app exige as credenciais do Supabase também no desenvolvimento local. Com ela
 5. No SQL Editor do Supabase, execute `supabase-schema.sql`. O trigger no banco permite autenticação apenas para `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`.
 6. Execute também `supabase-features.sql` para habilitar cartões, contas recorrentes, metas, convites e criação/entrada automática em famílias, mantendo o acesso restrito por RLS. Se já executou esse arquivo antes, execute-o novamente para instalar as funções de onboarding e depois execute novamente `supabase-pluggy.sql`.
 7. Para habilitar a sincronização Open Finance, execute `supabase-pluggy.sql` depois dos dois arquivos anteriores.
-8. Crie uma aplicação em https://dashboard.pluggy.ai e adicione `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` ao `.env.local` e às variáveis privadas do deploy. Adicione também a Supabase `service_role` key como `FAMILY_FINANCE_SUPABASE_SERVICE_ROLE_KEY`; ela é usada somente nas rotas de servidor. Não use o prefixo `NEXT_PUBLIC_` nessas credenciais. Para testar, configure `NEXT_PUBLIC_PLUGGY_INCLUDE_SANDBOX=true`; mantenha `false` em produção.
-9. Em Database > Settings / Data API, exponha o esquema `public` à Data API para o app acessar as tabelas; mantenha RLS e as políticas do esquema ativos.
-10. Cada pessoa entra com sua própria conta Google autorizada. No primeiro acesso, crie uma família ou informe um código de convite. Para convidar alguém, gere um código em Configurações da família e compartilhe-o com essa pessoa.
-11. Reinicie o servidor local depois de preencher o `.env.local`.
+8. Execute `supabase-profile-settings.sql` para habilitar fotos privadas de perfil e da família.
+9. Crie uma aplicação em https://dashboard.pluggy.ai e adicione `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` ao `.env.local` e às variáveis privadas do deploy. Adicione também a Supabase `service_role` key como `FAMILY_FINANCE_SUPABASE_SERVICE_ROLE_KEY`; ela é usada somente nas rotas de servidor. Não use o prefixo `NEXT_PUBLIC_` nessas credenciais. Para testar, configure `NEXT_PUBLIC_PLUGGY_INCLUDE_SANDBOX=true`; mantenha `false` em produção.
+10. Em Database > Settings / Data API, exponha o esquema `public` à Data API para o app acessar as tabelas; mantenha RLS e as políticas do esquema ativos.
+11. Cada pessoa entra com sua própria conta Google autorizada. No primeiro acesso, crie uma família ou informe um código de convite. Para convidar alguém, gere um código em Configurações da família e compartilhe-o com essa pessoa.
+12. Reinicie o servidor local depois de preencher o `.env.local`.
 
 O login usa somente Google OAuth e aceita apenas as contas `abraaoulhoa@gmail.com` e `brenaalvesdemesquita@gmail.com`. O callback valida o usuário e o provedor Google, o middleware protege o painel e o banco valida a lista de e-mails autorizados. O painel oferece lançamentos com pesquisa, filtros, edição e exclusão; cartões ligados aos lançamentos; contas recorrentes com baixa mensal que cria a despesa; metas; relatórios exportáveis em CSV; e configurações da família. Os dados compartilhados são protegidos por RLS para os membros da família.
 

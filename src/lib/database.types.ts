@@ -73,16 +73,19 @@ export type Database = {
         Row: {
           id: string;
           name: string;
+          avatar_path: string | null;
           created_at: string;
         };
         Insert: {
           id?: string;
           name?: string;
+          avatar_path?: string | null;
           created_at?: string;
         };
         Update: {
           id?: string;
           name?: string;
+          avatar_path?: string | null;
           created_at?: string;
         };
         Relationships: [];
@@ -105,6 +108,30 @@ export type Database = {
           user_id?: string;
           role?: 'owner' | 'member';
           created_at?: string;
+        };
+        Relationships: [];
+      };
+      family_profiles: {
+        Row: {
+          user_id: string;
+          family_id: string;
+          display_name: string;
+          avatar_path: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          user_id: string;
+          family_id: string;
+          display_name: string;
+          avatar_path?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          family_id?: string;
+          display_name?: string;
+          avatar_path?: string | null;
+          updated_at?: string;
         };
         Relationships: [];
       };

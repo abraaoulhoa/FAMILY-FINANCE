@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeftRight, Bell, CalendarDays, Car, Check, CreditCard, FileDown, Filter,
-  GraduationCap, HeartPulse, Home, LayoutDashboard, LogOut, Menu, Pause,
-  Pencil, PiggyBank, Play, Plus, Search, Settings, ShoppingCart, Target,
-  Trash2, TrendingDown, TrendingUp, Wallet, X
+  ArrowLeftRight, Bell, CalendarDays, Camera, Car, Check, CreditCard, FileDown,
+  Filter, GraduationCap, HeartPulse, Home, LayoutDashboard, LogOut, Menu, Pause,
+  Pencil, PiggyBank, Play, Plus, Search, Settings, ShoppingCart, Target, Trash2,
+  TrendingDown, TrendingUp, Wallet, X
 } from 'lucide-react';
 import {
   Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer,
@@ -74,6 +74,13 @@ const defaultCategories = [
 ];
 const defaultPaymentMethods = ['Pix', 'Dinheiro', 'Débito', 'Cartão', 'Cartão de débito', 'Cartão de crédito', 'Transferência', 'TED/DOC', 'Boleto', 'Débito automático', 'Cheque', 'Carteira digital', 'Outro'];
 const chartColors = ['#2878D0', '#55A6E8', '#80C5F2', '#163F70', '#9BBFE5', '#B9D7F3'];
+const profileImageBucket = 'family-profile-images';
+const profileImageMaxSize = 5 * 1024 * 1024;
+const profileImageExtensions: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 const money = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const today = () => {
   const date = new Date();
@@ -103,6 +110,37 @@ function toTransaction(row: TransactionRow): Transaction {
   };
 }
 
+function getProfileImagePath(path: unknown, ownerType: 'families' | 'users', ownerId: string): string | null {
+  if (typeof path !== 'string') return null;
+  const prefix = `${ownerType}/${ownerId}/`;
+  if (!path.startsWith(prefix)) return null;
+  return /^avatar-[0-9a-f-]+\.(jpg|png|webp)$/i.test(path.slice(prefix.length)) ? path : null;
+}
+
+async function createProfileImageUrl(client: NonNullable<typeof supabase>, path: string): Promise<string> {
+  const { data, error } = await client.storage.from(profileImageBucket).createSignedUrl(path, 60 * 60 * 24 * 7);
+  if (error) throw new Error(error.message);
+  return data.signedUrl;
+}
+
+function PhotoAvatar({ src, initials, label, className }: {
+  src: string | null;
+  initials: string;
+  label: string;
+  className: string;
+}) {
+  return (
+    <span
+      className={`${className} photo-avatar`}
+      role="img"
+      aria-label={label}
+      style={src ? { backgroundImage: `url("${src}")` } : undefined}
+    >
+      {!src && initials}
+    </span>
+  );
+}
+
 export default function HomePage() {
   const router = useRouter();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -111,12 +149,20 @@ export default function HomePage() {
   const [goals, setGoals] = useState<SavingsGoalRow[]>([]);
   const [familyId, setFamilyId] = useState<string | null>(null);
   const [familyName, setFamilyName] = useState('Minha família');
+  const [familyAvatarPath, setFamilyAvatarPath] = useState<string | null>(null);
+  const [familyAvatarUrl, setFamilyAvatarUrl] = useState<string | null>(null);
   const [settingsName, setSettingsName] = useState('');
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [userDisplayName, setUserDisplayName] = useState('');
+  const [settingsDisplayName, setSettingsDisplayName] = useState('');
+  const [userAvatarPath, setUserAvatarPath] = useState<string | null>(null);
+  const [userAvatarUrl, setUserAvatarUrl] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dashboardError, setDashboardError] = useState('');
+  const [settingsMessage, setSettingsMessage] = useState('');
+  const [uploadingPhoto, setUploadingPhoto] = useState<'family' | 'user' | null>(null);
   const [inviteCode, setInviteCode] = useState('');
   const [cloudStatus, setCloudStatus] = useState('Conectando...');
   const [month, setMonth] = useState(currentMonth);
@@ -206,6 +252,10 @@ export default function HomePage() {
 
       setUserEmail(user.email.trim().toLowerCase());
       setUserId(user.id);
+      const providerDisplayName = user.user_metadata.full_name ?? user.user_metadata.name;
+      const defaultDisplayName = typeof providerDisplayName === 'string' && providerDisplayName.trim()
+        ? providerDisplayName.trim()
+        : user.email.split('@')[0];
       setCloudStatus('Supabase autenticado');
 
       const { data: membership, error: membershipError } = await supabaseClient
@@ -231,8 +281,10 @@ export default function HomePage() {
 
       const id = membership.family_id;
       setFamilyId(id);
-      const [familyResult, transactionResult, cardResult, billResult, goalResult, connectionResult] = await Promise.all([
-        supabaseClient.from('families').select('name').eq('id', id).maybeSingle(),
+      const [profileResult, familyResult, transactionResult, cardResult, billResult, goalResult, connectionResult] = await Promise.all([
+        supabaseClient.from('family_profiles').select('display_name, avatar_path')
+          .eq('family_id', id).eq('user_id', user.id).maybeSingle(),
+        supabaseClient.from('families').select('name, avatar_path').eq('id', id).maybeSingle(),
         supabaseClient.from('transactions').select('*').eq('family_id', id)
           .order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
         supabaseClient.from('payment_cards').select('*').eq('family_id', id).order('created_at', { ascending: true }),
@@ -242,11 +294,49 @@ export default function HomePage() {
       ]);
       if (!activeEffect) return;
 
+      let profile = profileResult.data;
+      let profileError = profileResult.error;
+      if (!profileError && !profile) {
+        const createdProfile = await supabaseClient.from('family_profiles').insert({
+          user_id: user.id,
+          family_id: id,
+          display_name: defaultDisplayName,
+        }).select('display_name, avatar_path').single();
+        profile = createdProfile.data;
+        profileError = createdProfile.error;
+      }
+      if (!activeEffect) return;
+      if (profileError) {
+        setDashboardError(`Não foi possível carregar seu perfil: ${profileError.message}`);
+      }
+      const displayName = profile?.display_name ?? defaultDisplayName;
+      const profileImagePath = getProfileImagePath(profile?.avatar_path, 'users', user.id);
+      setUserDisplayName(displayName);
+      setSettingsDisplayName(displayName);
+      setUserAvatarPath(profileImagePath);
+
       if (familyResult.error) {
         setDashboardError(`Não foi possível carregar as configurações da família: ${familyResult.error.message}`);
       } else if (familyResult.data) {
         setFamilyName(familyResult.data.name);
         setSettingsName(familyResult.data.name);
+        const path = getProfileImagePath(familyResult.data.avatar_path, 'families', id);
+        setFamilyAvatarPath(path);
+        try {
+          const [userUrl, familyUrl] = await Promise.all([
+            profileImagePath ? createProfileImageUrl(supabaseClient, profileImagePath) : Promise.resolve(null),
+            path ? createProfileImageUrl(supabaseClient, path) : Promise.resolve(null),
+          ]);
+          if (!activeEffect) return;
+          setUserAvatarUrl(userUrl);
+          setFamilyAvatarUrl(familyUrl);
+        } catch (photoError) {
+          if (activeEffect) {
+            setDashboardError(photoError instanceof Error
+              ? `Não foi possível carregar as fotos: ${photoError.message}`
+              : 'Não foi possível carregar as fotos do perfil e da família.');
+          }
+        }
       }
       if (transactionResult.error) {
         setDashboardError(`Não foi possível carregar os lançamentos: ${transactionResult.error.message}`);
@@ -272,7 +362,7 @@ export default function HomePage() {
         setDashboardError(`Não foi possível carregar as conexões financeiras. Execute supabase-pluggy.sql: ${connectionResult.error.message}`);
       }
 
-      const hasDataError = [familyResult.error, transactionResult.error, cardResult.error, billResult.error, goalResult.error, connectionResult.error]
+      const hasDataError = [profileError, familyResult.error, transactionResult.error, cardResult.error, billResult.error, goalResult.error, connectionResult.error]
         .some(Boolean);
       setCloudStatus(hasDataError ? 'Conexão parcial' : 'Supabase conectado');
       setLoadingData(false);
@@ -669,6 +759,7 @@ export default function HomePage() {
 
   async function saveFamilySettings(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setSettingsMessage('');
     const name = settingsName.trim();
     if (!name) {
       setDashboardError('Informe o nome da família.');
@@ -683,7 +774,105 @@ export default function HomePage() {
       return;
     }
     setFamilyName(name);
+    setSettingsMessage('As informações da família foram salvas.');
     setDashboardError('');
+  }
+
+  async function saveUserSettings(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSettingsMessage('');
+    const name = settingsDisplayName.trim();
+    if (!name) {
+      setDashboardError('Informe seu nome.');
+      return;
+    }
+    if (!supabase || !userId || !familyId) return;
+    setSaving(true);
+    const { error } = await supabase.from('family_profiles').update({
+      display_name: name,
+      updated_at: new Date().toISOString(),
+    }).eq('user_id', userId).eq('family_id', familyId).select('user_id').single();
+    setSaving(false);
+    if (error) {
+      setDashboardError(`Não foi possível salvar seu perfil: ${error.message}`);
+      return;
+    }
+    setUserDisplayName(name);
+    setSettingsDisplayName(name);
+    setSettingsMessage('Seu perfil foi atualizado.');
+    setDashboardError('');
+  }
+
+  async function uploadSettingsPhoto(target: 'family' | 'user', file: File) {
+    if (!supabase || !familyId || !userId) return;
+    setSettingsMessage('');
+    const extension = profileImageExtensions[file.type];
+    if (!extension) {
+      setDashboardError('Use uma imagem JPG, PNG ou WebP.');
+      return;
+    }
+    if (file.size > profileImageMaxSize) {
+      setDashboardError('A imagem deve ter no máximo 5 MB.');
+      return;
+    }
+
+    const client = supabase;
+    const ownerId = target === 'family' ? familyId : userId;
+    const ownerType = target === 'family' ? 'families' : 'users';
+    const path = `${ownerType}/${ownerId}/avatar-${crypto.randomUUID()}.${extension}`;
+    const previousPath = target === 'family' ? familyAvatarPath : userAvatarPath;
+    setUploadingPhoto(target);
+    setDashboardError('');
+    setSettingsMessage('');
+
+    try {
+      const { error: uploadError } = await client.storage.from(profileImageBucket).upload(path, file, {
+        cacheControl: '86400',
+        contentType: file.type,
+        upsert: false,
+      });
+      if (uploadError) throw new Error(uploadError.message);
+
+      const updateResult = target === 'family'
+        ? await client.from('families').update({ avatar_path: path }).eq('id', familyId).select('id').single()
+        : await client.from('family_profiles').update({
+          avatar_path: path,
+          updated_at: new Date().toISOString(),
+        }).eq('user_id', userId).eq('family_id', familyId).select('user_id').single();
+      if (updateResult.error) {
+        const { error: cleanupError } = await client.storage.from(profileImageBucket).remove([path]);
+        const cleanupMessage = cleanupError ? ` A imagem enviada também não pôde ser removida: ${cleanupError.message}` : '';
+        throw new Error(`${updateResult.error.message}.${cleanupMessage}`);
+      }
+
+      if (target === 'family') setFamilyAvatarPath(path);
+      else setUserAvatarPath(path);
+
+      let imageUrl: string;
+      try {
+        imageUrl = await createProfileImageUrl(client, path);
+      } catch (photoError) {
+        throw new Error(`A foto foi salva, mas não pôde ser exibida: ${photoError instanceof Error ? photoError.message : 'erro desconhecido.'}`);
+      }
+
+      if (target === 'family') setFamilyAvatarUrl(imageUrl);
+      else setUserAvatarUrl(imageUrl);
+
+      if (previousPath && previousPath !== path) {
+        const { error: removeError } = await client.storage.from(profileImageBucket).remove([previousPath]);
+        if (removeError) {
+          setDashboardError(`A foto foi atualizada, mas a imagem anterior não pôde ser removida: ${removeError.message}`);
+          return;
+        }
+      }
+      setSettingsMessage(target === 'family' ? 'Foto da família atualizada.' : 'Sua foto foi atualizada.');
+    } catch (photoError) {
+      setDashboardError(photoError instanceof Error
+        ? `Não foi possível atualizar a foto: ${photoError.message}`
+        : 'Não foi possível atualizar a foto.');
+    } finally {
+      setUploadingPhoto(null);
+    }
   }
 
   async function createInvite() {
@@ -743,6 +932,8 @@ export default function HomePage() {
     { name: 'Relatórios', icon: TrendingUp },
   ];
   const accountColor = userEmail === allowedEmails[0] ? 'account-green' : 'account-purple';
+  const familyInitial = familyName.trim().charAt(0).toUpperCase() || 'F';
+  const userInitial = userDisplayName.trim().charAt(0).toUpperCase() || userEmail?.[0].toUpperCase() || 'U';
 
   async function reloadFinancialData() {
     if (!supabase || !familyId) return;
@@ -773,7 +964,7 @@ export default function HomePage() {
           <button type="button" className="close-mobile" aria-label="Fechar menu" onClick={() => setMobileOpen(false)}><X /></button>
         </div>
         <button type="button" className="family-switch" onClick={() => { setActive('Configurações'); setMobileOpen(false); }}>
-          <span className="avatar">F</span>
+          <PhotoAvatar src={familyAvatarUrl} initials={familyInitial} label={`Foto de ${familyName}`} className="avatar" />
           <span><b>{familyName}</b><small>Orçamento compartilhado</small></span>
           <Settings size={16} />
         </button>
@@ -800,8 +991,8 @@ export default function HomePage() {
             <Settings size={18} />Configurações
           </button>
           <button type="button" className="profile" onClick={() => setActive('Configurações')}>
-            <span className={`avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</span>
-            <span><b>Conta familiar</b><small>{userEmail}</small></span>
+            <PhotoAvatar src={userAvatarUrl} initials={userInitial} label={`Foto de ${userDisplayName}`} className={`avatar ${accountColor}`} />
+            <span><b>{userDisplayName || 'Seu perfil'}</b><small>{userEmail}</small></span>
             <Settings size={16} />
           </button>
         </div>
@@ -817,7 +1008,7 @@ export default function HomePage() {
             <button type="button" className="icon-button" aria-label="Ver contas recorrentes" title="Ver contas recorrentes"
               onClick={() => setActive('Contas recorrentes')}><Bell size={18} /></button>
             <button type="button" className="logout-button" onClick={signOut}><LogOut size={15} /> Sair</button>
-            <div className={`user-avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div>
+            <PhotoAvatar src={userAvatarUrl} initials={userInitial} label={`Foto de ${userDisplayName}`} className={`user-avatar ${accountColor}`} />
           </div>
         </header>
 
@@ -1038,13 +1229,57 @@ export default function HomePage() {
           {active === 'Configurações' && (
             <section className="panel settings-panel">
               <div className="panel-heading"><div><h2>Configurações da família</h2><p>Preferências compartilhadas e informações da conta.</p></div></div>
+              {settingsMessage && <p className="settings-feedback" role="status">{settingsMessage}</p>}
               <form className="settings-form" onSubmit={saveFamilySettings}>
+                <h3>Dados da família</h3>
+                <div className="settings-photo-row">
+                  <PhotoAvatar src={familyAvatarUrl} initials={familyInitial} label={`Foto de ${familyName}`} className="settings-photo family-photo" />
+                  <div className="settings-photo-actions">
+                    <label className="secondary-button photo-upload-button">
+                      <Camera size={15} />{uploadingPhoto === 'family' ? 'Enviando foto...' : 'Alterar foto da família'}
+                      <input className="photo-upload-input" type="file" accept="image/jpeg,image/png,image/webp"
+                        aria-label="Enviar foto da família" disabled={!familyId || uploadingPhoto !== null || loadingData}
+                        onChange={event => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = '';
+                          if (file) void uploadSettingsPhoto('family', file);
+                        }} />
+                    </label>
+                    <small>JPG, PNG ou WebP, até 5 MB. Visível apenas para membros da família.</small>
+                  </div>
+                </div>
                 <label>Nome da família<input value={settingsName} onChange={event => setSettingsName(event.target.value)}
                   required maxLength={60} disabled={!familyId} /></label>
-                <div className="settings-account"><div className={`avatar ${accountColor}`}>{userEmail?.[0].toUpperCase()}</div>
-                  <div><b>Conta Google conectada</b><small>{userEmail}</small></div></div>
                 <button type="submit" className="primary-button" disabled={saving || loadingData || !familyId}>
                   {saving ? 'Salvando...' : 'Salvar configurações'}
+                </button>
+              </form>
+              <form className="settings-form profile-settings-form" onSubmit={saveUserSettings}>
+                <h3>Seu perfil</h3>
+                <div className="settings-photo-row">
+                  <PhotoAvatar src={userAvatarUrl} initials={userInitial} label={`Foto de ${userDisplayName}`} className={`settings-photo user-photo ${accountColor}`} />
+                  <div className="settings-photo-actions">
+                    <label className="secondary-button photo-upload-button">
+                      <Camera size={15} />{uploadingPhoto === 'user' ? 'Enviando foto...' : 'Alterar sua foto'}
+                      <input className="photo-upload-input" type="file" accept="image/jpeg,image/png,image/webp"
+                        aria-label="Enviar sua foto" disabled={!userId || uploadingPhoto !== null || loadingData}
+                        onChange={event => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = '';
+                          if (file) void uploadSettingsPhoto('user', file);
+                        }} />
+                    </label>
+                    <small>JPG, PNG ou WebP, até 5 MB. Visível apenas para membros da família.</small>
+                  </div>
+                </div>
+                <label>Seu nome<input value={settingsDisplayName} onChange={event => setSettingsDisplayName(event.target.value)}
+                  required maxLength={60} disabled={!userId} /></label>
+                <div className="settings-account">
+                  <PhotoAvatar src={userAvatarUrl} initials={userInitial} label={`Foto de ${userDisplayName}`} className={`avatar ${accountColor}`} />
+                  <div><b>Conta Google conectada</b><small>{userEmail} · o e-mail é gerenciado pelo Google</small></div>
+                </div>
+                <button type="submit" className="primary-button" disabled={saving || loadingData || !userId}>
+                  {saving ? 'Salvando...' : 'Salvar meu perfil'}
                 </button>
               </form>
               <div className="settings-options">
