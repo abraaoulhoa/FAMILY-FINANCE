@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Wallet } from 'lucide-react';
+import { Browser } from '@capacitor/browser';
+import { Capacitor } from '@capacitor/core';
 import { isAllowedGoogleUser } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
@@ -77,10 +79,14 @@ export default function LoginPage() {
     }
 
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
+    const isNative = Capacitor.isNativePlatform();
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
+        redirectTo: isNative
+          ? 'com.abraaoulhoa.familyfinance://auth/callback'
+          : `${window.location.origin}/auth/callback`,
+        skipBrowserRedirect: isNative,
         queryParams: { prompt: 'select_account' },
       },
     });
@@ -88,6 +94,23 @@ export default function LoginPage() {
     if (error) {
       setErrorMessage('Não foi possível iniciar o acesso com Google. Tente novamente.');
       setLoading(false);
+      return;
+    }
+
+    if (isNative) {
+      try {
+        if (!data.url) {
+          setErrorMessage('Não foi possível abrir o acesso Google no dispositivo.');
+          setLoading(false);
+          return;
+        }
+        await Browser.open({ url: data.url });
+        setLoading(false);
+      } catch (error) {
+        console.error('Não foi possível abrir a autenticação no navegador do dispositivo.', error);
+        setErrorMessage('Não foi possível abrir o acesso Google no dispositivo. Tente novamente.');
+        setLoading(false);
+      }
     }
   }
 
