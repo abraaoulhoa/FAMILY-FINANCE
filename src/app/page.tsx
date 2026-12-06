@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ArrowLeftRight, Bell, CalendarDays, Car, Check, CreditCard, FileDown,
+  ArrowLeftRight, Bell, CalendarDays, Car, Check, CreditCard, FileDown, Filter,
   GraduationCap, HeartPulse, Home, LayoutDashboard, LogOut, Menu, Pause,
   Pencil, PiggyBank, Play, Plus, Search, Settings, ShoppingCart, Target,
   Trash2, TrendingDown, TrendingUp, Wallet, X
@@ -347,13 +347,14 @@ export default function HomePage() {
   const previousIncome = previousTransactions.filter(transaction => transaction.type === 'income').reduce((sum, item) => sum + item.amount, 0);
   const previousExpenses = previousTransactions.filter(transaction => transaction.type === 'expense').reduce((sum, item) => sum + item.amount, 0);
   const previousBalance = previousIncome - previousExpenses;
-  const billAlerts = bills.filter(bill => {
+  const selectedMonthIsCurrent = month === currentMonth();
+  const billAlerts = selectedMonthIsCurrent ? bills.filter(bill => {
     if (!bill.is_active || bill.last_paid_date?.startsWith(month)) return false;
     const due = dueDateForMonth(month, bill.due_day);
     return due >= today() && due <= dueDateOffset(7);
-  });
-  const overdueBills = bills.filter(bill => bill.is_active && !bill.last_paid_date?.startsWith(month)
-    && dueDateForMonth(month, bill.due_day) < today());
+  }) : [];
+  const overdueBills = selectedMonthIsCurrent ? bills.filter(bill => bill.is_active && !bill.last_paid_date?.startsWith(month)
+    && dueDateForMonth(month, bill.due_day) < today()) : [];
   const cardAlerts = cards.map(card => {
     const used = transactions.filter(item => item.cardId === card.id && item.type === 'expense'
       && !item.isTransfer && item.date.startsWith(month))
@@ -847,7 +848,8 @@ export default function HomePage() {
           {active === 'Visão geral' && (
             <>
               <SummaryCards income={income} expenses={expenses} balance={balance}
-                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance} />
+                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance}
+                yearlyBalance={yearlySavings} year={selectedYear} />
               {(overdueBills.length > 0 || billAlerts.length > 0 || cardAlerts.length > 0) && <section className="alerts-panel" aria-label="Alertas financeiros">
                 {overdueBills.map(bill => <button type="button" className="finance-alert overdue" key={`overdue-${bill.id}`} onClick={() => setActive('Contas recorrentes')}>
                   <Bell size={16} /><span><b>{bill.description} está vencida</b><small>Vencimento dia {bill.due_day} · {money(bill.amount)}</small></span><span className="alert-link">Ver conta →</span>
@@ -958,7 +960,7 @@ export default function HomePage() {
               </tr></thead><tbody>{bills.map(bill => {
                 const paid = bill.last_paid_date?.startsWith(month) ?? false;
                 const due = dueDateForMonth(month, bill.due_day);
-                const overdue = !paid && bill.is_active && due < today();
+                const overdue = selectedMonthIsCurrent && !paid && bill.is_active && due < today();
                 return <tr key={bill.id}>
                   <td><b className="table-primary">{bill.description}</b><small className="table-secondary">{bill.payment_method}</small></td>
                   <td><span className="category-tag">{bill.category}</span></td>
@@ -1009,7 +1011,8 @@ export default function HomePage() {
           {active === 'Relatórios' && (
             <>
               <SummaryCards income={income} expenses={expenses} balance={balance}
-                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance} />
+                previousIncome={previousIncome} previousExpenses={previousExpenses} previousBalance={previousBalance}
+                yearlyBalance={yearlySavings} year={selectedYear} />
               <section className="panel report-panel">
                 <div className="panel-heading"><div><h2>Relatório de {month}</h2><p>Resumo por categoria no período selecionado</p></div>
                   <button type="button" className="secondary-button export-button" onClick={exportReport}><FileDown size={16} /> Exportar CSV</button>
@@ -1180,9 +1183,10 @@ function dueDateOffset(days: number) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function SummaryCards({ income, expenses, balance, previousIncome, previousExpenses, previousBalance }: {
+function SummaryCards({ income, expenses, balance, previousIncome, previousExpenses, previousBalance, yearlyBalance, year }: {
   income: number; expenses: number; balance: number;
   previousIncome: number; previousExpenses: number; previousBalance: number;
+  yearlyBalance: number; year: number;
 }) {
   const savingsRate = income > 0 ? Math.max(0, balance / income * 100).toFixed(1).replace('.', ',') : '0,0';
   return <section className="summary-grid">
@@ -1192,6 +1196,8 @@ function SummaryCards({ income, expenses, balance, previousIncome, previousExpen
       <div className="metric-value">{money(income)}</div><div className="metric-foot muted">{comparison(income, previousIncome)} vs. mês anterior</div></div>
     <div className="summary-card"><div className="card-top"><span>Despesas</span><div className="metric-icon red"><TrendingDown size={19} /></div></div>
       <div className="metric-value">{money(expenses)}</div><div className="metric-foot muted">{comparison(expenses, previousExpenses)} vs. mês anterior</div></div>
+    <div className="summary-card"><div className="card-top"><span>Balanço anual</span><div className="metric-icon blue"><TrendingUp size={19} /></div></div>
+      <div className="metric-value">{money(yearlyBalance)}</div><div className="metric-foot muted">Receitas menos despesas em {year}</div></div>
     <div className="summary-card"><div className="card-top"><span>Taxa de economia</span><div className="metric-icon purple"><PiggyBank size={19} /></div></div>
       <div className="metric-value">{savingsRate}%</div><div className="metric-foot muted">Percentual da renda preservado</div></div>
   </section>;
@@ -1236,13 +1242,97 @@ function TransactionTable({ items, cards, onEdit, onDelete }: {
   onEdit: (transaction: Transaction) => void;
   onDelete: (id: string) => void;
 }) {
+  const [openFilter, setOpenFilter] = useState<'description' | 'category' | 'date' | 'method' | 'amount' | null>(null);
+  const [descriptionFilter, setDescriptionFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [dateFromFilter, setDateFromFilter] = useState('');
+  const [dateToFilter, setDateToFilter] = useState('');
+  const [methodFilter, setMethodFilter] = useState('');
+  const [minimumAmount, setMinimumAmount] = useState('');
+  const [maximumAmount, setMaximumAmount] = useState('');
   const iconFor = (category: string) => category === 'Moradia' ? Home : category === 'Alimentação' ? ShoppingCart
     : category === 'Transporte' ? Car : category === 'Saúde' ? HeartPulse
       : category === 'Educação' ? GraduationCap : Wallet;
+  const categoryOptions = [...new Set(items.map(transaction => transaction.category))]
+    .sort((left, right) => left.localeCompare(right, 'pt-BR'));
+  const methodOptions = [...new Set(items.map(transaction => {
+    const card = cards.find(item => item.id === transaction.cardId);
+    return card ? `${transaction.method} · ${card.name}` : transaction.method;
+  }))].sort((left, right) => left.localeCompare(right, 'pt-BR'));
+  const filteredItems = items.filter(transaction => {
+    const card = cards.find(item => item.id === transaction.cardId);
+    const method = card ? `${transaction.method} · ${card.name}` : transaction.method;
+    return transaction.description.toLowerCase().includes(descriptionFilter.trim().toLowerCase())
+      && (!categoryFilter || transaction.category === categoryFilter)
+      && (!dateFromFilter || transaction.date >= dateFromFilter)
+      && (!dateToFilter || transaction.date <= dateToFilter)
+      && (!methodFilter || method === methodFilter)
+      && (!minimumAmount || !Number.isFinite(Number(minimumAmount)) || transaction.amount >= Number(minimumAmount))
+      && (!maximumAmount || !Number.isFinite(Number(maximumAmount)) || transaction.amount <= Number(maximumAmount));
+  });
+  const clearFilters = () => {
+    setDescriptionFilter('');
+    setCategoryFilter('');
+    setDateFromFilter('');
+    setDateToFilter('');
+    setMethodFilter('');
+    setMinimumAmount('');
+    setMaximumAmount('');
+  };
+  const filterTrigger = (
+    column: 'description' | 'category' | 'date' | 'method' | 'amount',
+    label: string,
+    active: boolean
+  ) => (
+    <button type="button" className={`column-filter-trigger${active ? ' active' : ''}`}
+      aria-label={`Filtrar por ${label.toLowerCase()}`} aria-expanded={openFilter === column}
+      onClick={() => setOpenFilter(current => current === column ? null : column)}>
+      {label}<Filter size={12} />
+    </button>
+  );
   if (!items.length) return <div className="empty-table">Nenhum lançamento encontrado neste período.</div>;
   return <div className="table-scroll"><table><thead><tr>
-    <th>DESCRIÇÃO</th><th>CATEGORIA</th><th>DATA</th><th>FORMA</th><th>VALOR</th><th>AÇÕES</th>
-  </tr></thead><tbody>{items.map(transaction => {
+    <th>{filterTrigger('description', 'DESCRIÇÃO', Boolean(descriptionFilter))}</th>
+    <th>{filterTrigger('category', 'CATEGORIA', Boolean(categoryFilter))}</th>
+    <th>{filterTrigger('date', 'DATA', Boolean(dateFromFilter || dateToFilter))}</th>
+    <th>{filterTrigger('method', 'FORMA', Boolean(methodFilter))}</th>
+    <th>{filterTrigger('amount', 'VALOR', Boolean(minimumAmount || maximumAmount))}</th>
+    <th>AÇÕES</th>
+  </tr>
+  {openFilter && <tr className="column-filter-row"><th colSpan={6}>
+    <div className="column-filter-controls">
+      {openFilter === 'description' && <label>Descrição contém
+        <input autoFocus type="search" value={descriptionFilter} placeholder="Buscar descrição"
+          onChange={event => setDescriptionFilter(event.target.value)} />
+      </label>}
+      {openFilter === 'category' && <label>Categoria
+        <select autoFocus value={categoryFilter} onChange={event => setCategoryFilter(event.target.value)}>
+          <option value="">Todas as categorias</option>
+          {categoryOptions.map(category => <option key={category} value={category}>{category}</option>)}
+        </select>
+      </label>}
+      {openFilter === 'date' && <>
+        <label>De<input autoFocus type="date" aria-label="Data inicial" value={dateFromFilter}
+          onChange={event => setDateFromFilter(event.target.value)} /></label>
+        <label>Até<input type="date" aria-label="Data final" value={dateToFilter}
+          onChange={event => setDateToFilter(event.target.value)} /></label>
+      </>}
+      {openFilter === 'method' && <label>Forma de pagamento
+        <select autoFocus value={methodFilter} onChange={event => setMethodFilter(event.target.value)}>
+          <option value="">Todas as formas</option>
+          {methodOptions.map(method => <option key={method} value={method}>{method}</option>)}
+        </select>
+      </label>}
+      {openFilter === 'amount' && <>
+        <label>Valor mínimo<input autoFocus type="number" min="0" step="0.01" value={minimumAmount}
+          onChange={event => setMinimumAmount(event.target.value)} /></label>
+        <label>Valor máximo<input type="number" min="0" step="0.01" value={maximumAmount}
+          onChange={event => setMaximumAmount(event.target.value)} /></label>
+      </>}
+      <button type="button" className="secondary-button" onClick={clearFilters}>Limpar filtros</button>
+    </div>
+  </th></tr>}
+  </thead><tbody>{filteredItems.length ? filteredItems.map(transaction => {
     const Icon = iconFor(transaction.category);
     const card = cards.find(item => item.id === transaction.cardId);
     return <tr key={transaction.id}>
@@ -1263,7 +1353,7 @@ function TransactionTable({ items, cards, onEdit, onDelete }: {
           onClick={() => void onDelete(transaction.id)}><Trash2 size={15} /></button>
       </div></td>
     </tr>;
-  })}</tbody></table></div>;
+  }) : <tr><td colSpan={6} className="empty-table">Nenhum lançamento corresponde aos filtros.</td></tr>}</tbody></table></div>;
 }
 
 function ModalHeader({ title, onClose, disabled }: { title: string; onClose: () => void; disabled: boolean }) {
